@@ -1,4 +1,4 @@
-"""مزامنة ebo clipboard عبر GitHub (مستودع خاص) من غير سيرفر.
+"""مزامنة ebo clipboard من غير سيرفر: GitHub (مستودع خاص) أو Google Drive (gdrive.py).
 
 الفكرة: كل رسالة ومجموعة ليها معرّف ثابت ووقت آخر تعديل. عند المزامنة بنسحب
 data.json من المستودع، وندمجه مع البيانات المحلية (آخر تعديل بيكسب)، وبعدين
@@ -13,17 +13,16 @@ import time
 import urllib.parse
 from collections import namedtuple
 
-from db import SYNCED_SETTINGS, image_digest, now_ms
+from db import SYNCED_SETTINGS, now_ms
 
 API_URL = "https://api.github.com"
 DATA_PATH = "data.json"
-IMAGES_DIR = "images"
 KEYRING_SERVICE = "ClipMaster"
 KEYRING_USER = "github-token"
 
 EMPTY_STATE = {"version": 1, "groups": {}, "messages": {}, "settings": {}}
-Remote = namedtuple("Remote", "commit tree data images")  # images: {hash: blob_sha}
-MergePlan = namedtuple("MergePlan", "merged changed_local needs_push images")
+Remote = namedtuple("Remote", "commit tree data")  # commit: معرّف النسخة البعيدة (أيًا كان الـ backend)
+MergePlan = namedtuple("MergePlan", "merged changed_local needs_push")
 
 
 class SyncError(Exception):
@@ -65,7 +64,6 @@ def normalize_state(raw):
             "position": int(m.get("position", 0)),
             "keybind": m.get("keybind") or None,
             "starred": int(bool(m.get("starred", 0))),
-            "image": m.get("image") or None,
             "updated_at": int(m.get("updated_at", 0)),
             "deleted": int(bool(m.get("deleted", 0))),
         }
@@ -234,37 +232,23 @@ class GitHubBackend:
     def fetch(self):
         commit = self.head_commit()
         if commit is None:
-            return Remote(None, None, None, {})
+            return Remote(None, None, None)
         status, payload = self._call("GET", f"/git/commits/{commit}")
         tree = self._expect(status, payload, (200,))["tree"]["sha"]
         status, payload = self._call("GET", f"/git/trees/{tree}?recursive=1")
         self._expect(status, payload, (200,))
         if payload.get("truncated"):
             raise SyncError("المستودع كبير جدًا على المزامنة")
-        data_blob, images = None, {}
+        data_blob = None
         for entry in payload.get("tree", []):
-            path = entry.get("path", "")
-            if path == DATA_PATH:
+            if entry.get("path", "") == DATA_PATH:
                 data_blob = entry["sha"]
-            elif path.startswith(IMAGES_DIR + "/") and path.endswith(".png"):
-                images[path[len(IMAGES_DIR) + 1:-4]] = entry["sha"]
         data = None
         if data_blob:
             status, payload = self._call("GET", f"/git/blobs/{data_blob}")
             self._expect(status, payload, (200,))
             data = json.loads(base64.b64decode(payload["content"]).decode("utf-8"))
-        return Remote(commit, tree, data, images)
-
-    def download_images(self, remote, hashes):
-        result = {}
-        for digest in hashes:
-            blob = remote.images.get(digest)
-            if blob is None:
-                raise SyncError("صورة مفقودة في المستودع")
-            status, payload = self._call("GET", f"/git/blobs/{blob}")
-            self._expect(status, payload, (200,))
-            result[digest] = base64.b64decode(payload["content"])
-        return result
+        return Remote(commit, tree, data)
 
     def _bootstrap(self):
         body = {"message": "init", "content": base64.b64encode(b"# ebo clipboard data\n").decode()}
@@ -276,14 +260,11 @@ class GitHubBackend:
         status, payload = self._call("POST", "/git/blobs", body)
         return self._expect(status, payload, (201,))["sha"]
 
-    def push(self, remote, state, images):
+    def push(self, remote, state):
         if remote.commit is None:
             self._bootstrap()
             remote = self.fetch()
         entries = []
-        for digest, content in images.items():
-            entries.append({"path": f"{IMAGES_DIR}/{digest}.png", "mode": "100644", "type": "blob",
-                            "sha": self._blob(content)})
         text = json.dumps(state, ensure_ascii=False, indent=1, sort_keys=True)
         entries.append({"path": DATA_PATH, "mode": "100644", "type": "blob", "sha": self._blob(text.encode("utf-8"))})
         status, payload = self._call("POST", "/git/trees", {"base_tree": remote.tree, "tree": entries})
@@ -306,39 +287,20 @@ class SyncEngine:
         self.store = store
         self.backend = backend
 
-    def fetch_phase(self, local_hashes):
-        """شبكة بس (ينفع يشتغل في thread): هات البيانات البعيدة والصور الناقصة."""
-        remote = self.backend.fetch()
-        images = {}
-        if remote.data:
-            state = normalize_state(remote.data)
-            needed = {
-                m["image"] for m in state["messages"].values()
-                if m["image"] and not m["deleted"] and m["image"] not in local_hashes
-            }
-            images = self.backend.download_images(remote, sorted(needed))
-            for digest, content in images.items():
-                if image_digest(content) != digest:
-                    raise SyncError("صورة تالفة في المستودع")
-        return remote, images
+    def fetch_phase(self):
+        """شبكة بس (ينفع يشتغل في thread): هات البيانات البعيدة."""
+        return self.backend.fetch()
 
-    def merge_phase(self, remote, images):
+    def merge_phase(self, remote):
         """على الـ thread الرئيسي: ادمج واكتب على قاعدة البيانات المحلية."""
         local = self.store.snapshot()
         remote_state = normalize_state(remote.data) if remote.data else normalize_state(EMPTY_STATE)
         merged = merge_states(local, remote_state)
         changed_local = state_hash(merged) != state_hash(local)
         if changed_local:
-            self.store.apply_state(merged, images)
-        wanted = {m["image"] for m in merged["messages"].values() if m["image"] and not m["deleted"]}
-        to_push = {}
-        for digest in wanted - set(remote.images):
-            content = self.store.get_image_by_hash(digest)
-            if content is None:
-                raise SyncError("صورة محلية مفقودة")
-            to_push[digest] = content
-        needs_push = bool(to_push) or state_hash(merged) != state_hash(remote_state) or remote.commit is None
-        return MergePlan(merged, changed_local, needs_push, to_push)
+            self.store.apply_state(merged)
+        needs_push = state_hash(merged) != state_hash(remote_state) or remote.commit is None
+        return MergePlan(merged, changed_local, needs_push)
 
     def record(self, commit, merged):
         self.store.set_setting("sync_last_commit", commit or "")
@@ -348,13 +310,13 @@ class SyncEngine:
     def run_cycle(self, attempts=3):
         """دورة كاملة متتالية (للاختبارات والمزامنة عند الإغلاق)."""
         for _ in range(attempts):
-            remote, images = self.fetch_phase(self.store.local_image_hashes())
-            plan = self.merge_phase(remote, images)
+            remote = self.fetch_phase()
+            plan = self.merge_phase(remote)
             if not plan.needs_push:
                 self.record(remote.commit, plan.merged)
                 return {"changed_local": plan.changed_local, "pushed": False}
             try:
-                commit = self.backend.push(remote, plan.merged, plan.images)
+                commit = self.backend.push(remote, plan.merged)
             except SyncConflict:
                 continue
             self.record(commit, plan.merged)
@@ -399,7 +361,7 @@ if QTimer is not None:
     class SyncManager(QObject):
         status_changed = pyqtSignal(str, str)   # state: off | syncing | ok | offline | error
         data_changed = pyqtSignal()
-        _fetched = pyqtSignal(object, object, object)
+        _fetched = pyqtSignal(object, object)
         _pushed = pyqtSignal(object, object)
 
         def __init__(self, store, backend_factory=None, parent=None):
@@ -427,16 +389,50 @@ if QTimer is not None:
             self._pushed.connect(self._on_pushed)
 
         # -- إعدادات
+        def provider(self):
+            value = self.store.get_setting("sync_provider") or ""
+            if value in ("google", "github"):
+                return value
+            return "github" if self.store.get_setting("sync_repo") else ""
+
         def configured(self):
-            return bool(self.store.get_setting("sync_repo")) and bool(load_token(self.store))
+            provider = self.provider()
+            if provider == "google":
+                import gdrive
+                return gdrive.available() and bool(gdrive.load_refresh_token(self.store))
+            if provider == "github":
+                return bool(self.store.get_setting("sync_repo")) and bool(load_token(self.store))
+            return False
 
         def make_backend(self, timeout=15, retries=True):
             if self.backend_factory is not None:
                 return self.backend_factory()
-            backend = GitHubBackend(self.store.get_setting("sync_repo"), load_token(self.store), timeout=timeout)
+            if self.provider() == "google":
+                import gdrive
+                backend = gdrive.GoogleDriveBackend(gdrive.load_refresh_token(self.store), timeout=timeout)
+            else:
+                backend = GitHubBackend(self.store.get_setting("sync_repo"), load_token(self.store), timeout=timeout)
             if not retries:
                 backend.RETRY_DELAYS = ()
             return backend
+
+        def account_name(self):
+            if self.provider() == "google":
+                email = self.store.get_setting("sync_google_email") or ""
+                return email.split("@", 1)[0] or "Google Drive"
+            repo = (self.store.get_setting("sync_repo") or "").strip()
+            return repo.split("/", 1)[0] if "/" in repo else repo
+
+        def account_detail(self):
+            """الاسم الكامل للحساب (للـ tooltip)."""
+            if self.provider() == "google":
+                return self.store.get_setting("sync_google_email") or ""
+            return self.store.get_setting("sync_repo") or ""
+
+        def reset_progress(self):
+            """لما نغيّر مكان المزامنة: ننسى آخر نسخة علشان أول مزامنة تدمج كل حاجة."""
+            for key in ("sync_last_commit", "sync_last_hash", "sync_last_time"):
+                self.store.set_setting(key, None)
 
         def last_sync_ms(self):
             try:
@@ -477,7 +473,6 @@ if QTimer is not None:
                 self._finish("error", str(error))
                 return
             self._engine = SyncEngine(self.store, backend)
-            local_hashes = self.store.local_image_hashes()
             dirty = self.is_dirty()
             last_commit = self.store.get_setting("sync_last_commit") or None
             force, engine = self._force, self._engine
@@ -487,16 +482,15 @@ if QTimer is not None:
                     if not force and not dirty:
                         head = backend.head_commit()
                         if head is not None and head == last_commit:
-                            self._fetched.emit(None, {}, None)
+                            self._fetched.emit(None, None)
                             return
-                    remote, images = engine.fetch_phase(local_hashes)
-                    self._fetched.emit(remote, images, None)
+                    self._fetched.emit(engine.fetch_phase(), None)
                 except Exception as error:  # noqa: BLE001
-                    self._fetched.emit(None, {}, error)
+                    self._fetched.emit(None, error)
 
             threading.Thread(target=work, daemon=True).start()
 
-        def _on_fetched(self, remote, images, error):
+        def _on_fetched(self, remote, error):
             if error is not None:
                 self._finish("error", self._describe(error), error)
                 return
@@ -504,7 +498,7 @@ if QTimer is not None:
                 self._finish("ok", "كل حاجة متزامنة")
                 return
             try:
-                plan = self._engine.merge_phase(remote, images)
+                plan = self._engine.merge_phase(remote)
             except Exception as exc:  # noqa: BLE001
                 self._finish("error", self._describe(exc), exc)
                 return
@@ -519,7 +513,7 @@ if QTimer is not None:
 
             def work():
                 try:
-                    commit = backend.push(remote, plan.merged, plan.images)
+                    commit = backend.push(remote, plan.merged)
                     self._pushed.emit(commit, None)
                 except Exception as exc:  # noqa: BLE001
                     self._pushed.emit(None, exc)
@@ -546,6 +540,9 @@ if QTimer is not None:
 
         def _finish(self, state, message, error=None):
             self._running = False
+            email = getattr(getattr(self._engine, "backend", None), "email", "")
+            if email and self.provider() == "google" and self.store.get_setting("sync_google_email") != email:
+                self.store.set_setting("sync_google_email", email)
             if self._engine is not None and hasattr(self._engine.backend, "close"):
                 self._engine.backend.close()
             if isinstance(error, NetworkError):

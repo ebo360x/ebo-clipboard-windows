@@ -41,6 +41,7 @@ function Assert-Ok($what) { if ($LASTEXITCODE -ne 0) { throw "$what failed (exit
 Step "Checking"
 if ($Version -notmatch '^\d+\.\d+(\.\d+)?$') { throw "Version must look like 1.4 or 1.4.1 (got '$Version')" }
 if (-not (Test-Path $python)) { throw ".venv not found. Run: python -m venv .venv" }
+if (-not (Test-Path (Join-Path $root "google_client.json"))) { throw "google_client.json is missing (Google sign-in needs it; it is not in git)" }
 $running = Get-Process -Name $appName -ErrorAction SilentlyContinue | Where-Object { $_.Path -eq $exePath }
 if ($running) { throw "$exePath is running. Close the app from the tray first." }
 
@@ -72,6 +73,7 @@ try {
         --icon (Join-Path $root "icon.png") `
         --add-data "$(Join-Path $root 'fonts');fonts" `
         --add-data "$(Join-Path $root 'icon.png');." `
+        --add-data "$(Join-Path $root 'google_client.json');." `
         --distpath $distDir --workpath $workDir --specpath $workDir `
         (Join-Path $root "main.py")
     Assert-Ok "PyInstaller"

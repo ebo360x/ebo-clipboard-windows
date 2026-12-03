@@ -1,22 +1,26 @@
 import time
 import os
 import sys
+import threading
 
 from PyQt6.QtWidgets import (
     QWidget, QMainWindow, QListWidget, QListWidgetItem, QLineEdit, QPushButton,
     QVBoxLayout, QHBoxLayout, QLabel, QDialog, QTextEdit, QMenu, QSystemTrayIcon,
     QFileDialog, QMessageBox, QAbstractItemView, QInputDialog,
     QFrame, QApplication, QListView, QToolTip, QSizePolicy, QGraphicsDropShadowEffect,
-    QProgressDialog
+    QProgressDialog, QGraphicsOpacityEffect, QCheckBox, QScrollArea, QStyle
 )
 from PyQt6.QtCore import (
     Qt, QTimer, QSize, pyqtSignal, QEvent, QBuffer, QIODevice, QMimeData,
-    QPoint, QRect, QPropertyAnimation, QEasingCurve, QByteArray, QAbstractAnimation,
-    QSettings
+    QPoint, QPointF, QRect, QRectF, QPropertyAnimation, QEasingCurve, QByteArray, QAbstractAnimation,
+    QSettings, QVariantAnimation, QSequentialAnimationGroup, QParallelAnimationGroup, QPauseAnimation
 )
 from PyQt6.QtCore import QUrl
 from PyQt6.QtGui import QDesktopServices
-from PyQt6.QtGui import QAction, QDrag, QIcon, QKeySequence, QImage, QPixmap, QBitmap, QRegion, QColor, QPainter, QFontDatabase
+from PyQt6.QtGui import (
+    QAction, QDrag, QIcon, QKeySequence, QImage, QPixmap, QBitmap, QRegion, QColor, QPainter, QFontDatabase,
+    QPainterPath, QPen, QBrush, QCursor, QRadialGradient, QConicalGradient, QLinearGradient,
+)
 from PyQt6.QtSvg import QSvgRenderer
 from sync import SyncManager, GitHubBackend, SyncError, load_token, save_token
 import updater
@@ -25,6 +29,8 @@ from version import __version__
 
 import inputsim
 import ditto_import
+import effects
+import gdrive
 
 ICON_PATH = os.path.join(
     getattr(sys, "_MEIPASS", os.path.dirname(os.path.abspath(__file__))),
@@ -39,7 +45,7 @@ WINDOW_MIN_HEIGHT = 480
 COMPACT_HEADER_WIDTH = 1150
 WHEEL_STEP_PIXELS = 120
 CARD_MIN_WIDTH = 280
-CARD_HEIGHT = 190
+CARD_HEIGHT = 150
 
 
 def load_app_icon():
@@ -58,6 +64,9 @@ ICONS = {
     "folder": '<path d="M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z"/>',
     "database": '<ellipse cx="12" cy="5" rx="9" ry="3"/><path d="M3 5v14a9 3 0 0 0 18 0V5"/><path d="M3 12a9 3 0 0 0 18 0"/>',
     "plus": '<path d="M5 12h14"/><path d="M12 5v14"/>',
+    "settings": '<path d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z"/><circle cx="12" cy="12" r="3"/>',
+    "star": '<path d="M11.525 2.295a.53.53 0 0 1 .95 0l2.31 4.679a2.123 2.123 0 0 0 1.595 1.16l5.166.756a.53.53 0 0 1 .294.904l-3.736 3.638a2.123 2.123 0 0 0-.611 1.878l.882 5.14a.53.53 0 0 1-.771.56l-4.618-2.428a2.122 2.122 0 0 0-1.973 0L6.396 21.01a.53.53 0 0 1-.77-.56l.881-5.139a2.122 2.122 0 0 0-.611-1.879L2.16 9.795a.53.53 0 0 1 .294-.906l5.165-.755a2.122 2.122 0 0 0 1.597-1.16z"/>',
+    "star_filled": '<path fill="#FBBF24" d="M11.525 2.295a.53.53 0 0 1 .95 0l2.31 4.679a2.123 2.123 0 0 0 1.595 1.16l5.166.756a.53.53 0 0 1 .294.904l-3.736 3.638a2.123 2.123 0 0 0-.611 1.878l.882 5.14a.53.53 0 0 1-.771.56l-4.618-2.428a2.122 2.122 0 0 0-1.973 0L6.396 21.01a.53.53 0 0 1-.77-.56l.881-5.139a2.122 2.122 0 0 0-.611-1.879L2.16 9.795a.53.53 0 0 1 .294-.906l5.165-.755a2.122 2.122 0 0 0 1.597-1.16z"/>',
     "refresh": '<path d="M3 12a9 9 0 0 1 9-9 9.75 9.75 0 0 1 6.74 2.74L21 8"/><path d="M21 3v5h-5"/><path d="M21 12a9 9 0 0 1-9 9 9.75 9.75 0 0 1-6.74-2.74L3 16"/><path d="M8 16H3v5"/>',
 }
 
@@ -80,16 +89,6 @@ def svg_pixmap(name, color, size=18, stroke=2):
 
 def make_icon(name, color, size=18):
     return QIcon(svg_pixmap(name, color, size))
-
-
-def make_group_icon():
-    icon = QIcon()
-    normal = svg_pixmap("folder", "#8D99AE", 18)
-    active = svg_pixmap("folder", "#7DD3FC", 18)
-    icon.addPixmap(normal, QIcon.Mode.Normal)
-    icon.addPixmap(active, QIcon.Mode.Selected)
-    icon.addPixmap(active, QIcon.Mode.Active)
-    return icon
 
 
 class IconButton(QPushButton):
@@ -187,81 +186,70 @@ def show_error_dialog(parent, title, message):
 
 
 STYLE = """
-QWidget { background: #0D1117; color: #E6EAF2; font-family: 'Cairo', 'Noto Sans Arabic', 'Segoe UI', Arial, sans-serif; font-size: 14px; }
-QMainWindow { background: #0D1117; }
-QPushButton { background: #181E2B; border: 1px solid #263047; border-radius: 10px; padding: 8px 12px; }
-QPushButton:hover { background: #1F2738; border-color: #33405C; }
-QPushButton#primary, QPushButton#addMessage { background: #38BDF8; border: 1px solid #38BDF8; border-radius: 12px; color: #06202F; font-size: 14px; font-weight: bold; min-height: 26px; padding: 8px 20px; }
-QPushButton#primary:hover, QPushButton#addMessage:hover { background: #7DD3FC; border-color: #7DD3FC; }
-QPushButton#addGroupButton { background: transparent; border: 1px dashed #2B4A63; border-radius: 10px; color: #7DD3FC; font-weight: bold; min-height: 26px; }
-QPushButton#addGroupButton:hover { background: #0F2A3D; }
-QPushButton#backupButton { background: #161C28; border: 1px solid #263047; border-radius: 12px; color: #A9B4C8; font-size: 14px; font-weight: bold; padding: 0px 16px; }
-QPushButton#backupButton:hover { background: #1F2738; color: #E6EAF2; }
-QPushButton#backupButton::menu-indicator { image: none; width: 0px; }
-QLineEdit, QTextEdit { background: #161C28; border: 1px solid #263047; border-radius: 10px; padding: 8px 10px; }
-QLineEdit:focus, QTextEdit:focus { border: 1px solid #38BDF8; }
+QWidget { background: transparent; color: #EEF1FA; font-family: 'Cairo', 'Noto Sans Arabic', 'Segoe UI', Arial, sans-serif; font-size: 14px; }
+QMainWindow { background: #03101A; }
+QDialog, QMessageBox, QInputDialog, QProgressDialog { background: #071726; }
+QMenu { background: #0B1D2E; border: 1px solid #1B3348; border-radius: 10px; padding: 6px; }
+QMenu::item { padding: 7px 18px; border-radius: 7px; }
+QMenu::item:selected { background: qlineargradient(x1:0, y1:0, x2:1, y2:1, stop:0 #0EA5E9, stop:1 #2563EB); color: #FFFFFF; }
+QToolTip { background: #0B1D2E; color: #EEF1FA; border: 1px solid #1B3348; border-radius: 6px; padding: 4px 8px; }
+QPushButton { background: qlineargradient(x1:0, y1:0, x2:1, y2:1, stop:0 #0EA5E9, stop:1 #2563EB); border: none; border-radius: 12px; color: #FFFFFF; font-weight: bold; padding: 8px 16px; }
+QPushButton:hover { background: qlineargradient(x1:0, y1:0, x2:1, y2:1, stop:0 #38BDF8, stop:1 #3B82F6); }
+QPushButton:pressed { background: qlineargradient(x1:0, y1:0, x2:1, y2:1, stop:0 #0284C7, stop:1 #1D4ED8); }
+QPushButton:disabled { background: #1B2A3A; color: #64748B; }
+QPushButton#secondary { background: rgba(255, 255, 255, 0.06); border: 1px solid rgba(255, 255, 255, 0.12); color: #D6DCEA; }
+QPushButton#secondary:hover { background: rgba(14, 165, 233, 0.18); border-color: #0EA5E9; color: #FFFFFF; }
+QPushButton#addMessage { border-radius: 14px; font-size: 14px; min-height: 26px; padding: 8px 22px; }
+QPushButton#addGroupButton { background: transparent; border: 1px dashed rgba(56, 189, 248, 0.45); border-radius: 12px; color: #7DD3FC; min-height: 26px; }
+QPushButton#addGroupButton:hover { background: rgba(14, 165, 233, 0.12); border-color: #38BDF8; }
+QLineEdit, QTextEdit { background: rgba(255, 255, 255, 0.05); border: 1px solid rgba(255, 255, 255, 0.12); border-radius: 10px; padding: 8px 10px; selection-background-color: #0EA5E9; }
+QLineEdit:focus, QTextEdit:focus { border: 1px solid #0EA5E9; }
 QListWidget { background: transparent; border: none; outline: none; }
 QListWidget::item:focus { outline: none; border: none; }
-QListWidget#msgList { background: transparent; }
 QListWidget#msgList::item { padding: 5px; margin: 0px; border: none; background: transparent; }
 QListWidget#msgList::item:selected, QListWidget#msgList::item:hover { background: transparent; }
-QListWidget#groupList::item { padding: 11px 14px; border-radius: 10px; margin: 2px 0; color: #B4BECF; }
-QListWidget#groupList::item:selected { background: #12324A; border: 1px solid #1D4E6E; color: #FFFFFF; }
-QListWidget#groupList::item:hover:!selected { background: #1B2336; color: #E6EAF2; }
-QFrame#sidebar { background: #121722; border-left: 1px solid #1F2738; }
-QFrame#sidebarHeader { background: transparent; border-bottom: 1px solid #1F2738; }
-QLabel#brandLogo { background: transparent; }
-QLabel#proBadge { background: #0F2A3D; border: 1px solid #1D4E6E; border-radius: 5px; color: #7DD3FC; font-size: 9px; font-weight: bold; padding: 1px 5px; }
-QFrame#sidebarFooter { background: #0D1117; border: 1px solid #1F2738; border-radius: 12px; }
-QFrame#localAvatar { background: #161C28; border: 1px solid #263047; border-radius: 10px; }
-QLabel#localAvatarText { background: transparent; color: #38BDF8; font-size: 15px; font-weight: bold; }
-QLabel#localStatus { background: transparent; color: #E6EAF2; font-size: 16px; font-weight: bold; }
-QLabel#localStatusDetail { background: transparent; color: #8D99AE; font-size: 11px; }
+QListWidget#groupList::item { padding: 11px 14px; border-radius: 14px; margin: 2px 0; color: #B7BED3; font-weight: bold; }
+QListWidget#groupList::item:selected { background: transparent; color: #FFFFFF; }
+QListWidget#groupList::item:hover:!selected { background: rgba(255, 255, 255, 0.05); color: #FFFFFF; }
+QFrame#sidebar { background: rgba(6, 14, 26, 0.62); border-left: 1px solid rgba(255, 255, 255, 0.07); }
+QFrame#sidebarHeader { background: transparent; border-bottom: 1px solid rgba(255, 255, 255, 0.06); }
+QFrame#sidebarFooter { background: rgba(255, 255, 255, 0.05); border: 1px solid rgba(255, 255, 255, 0.07); border-radius: 14px; }
+QLabel#localStatus { color: #EEF1FA; font-size: 14px; font-weight: bold; }
+QLabel#localStatusDetail { color: #8A93AD; font-size: 11px; }
 QLabel#localStatusDetail[state="ok"] { color: #34D399; }
 QLabel#localStatusDetail[state="syncing"] { color: #FBBF24; }
 QLabel#localStatusDetail[state="error"] { color: #F87171; }
-QPushButton#sidebarSettings { background: transparent; border: none; color: #8D99AE; font-size: 17px; padding: 7px; }
-QPushButton#sidebarSettings:hover { background: #1F2738; color: #E6EAF2; }
-QFrame#msgCard { background: #181E2B; border: 1px solid #263047; border-radius: 14px; }
-QFrame#msgCard:hover { border-color: #38BDF8; }
-QFrame#msgCard[dragging="true"] { background: #1B2740; border: 1px solid #38BDF8; }
-QLabel#addGroupPlus { background: transparent; color: #7DD3FC; font-size: 20px; }
-QLabel#addGroupText { background: transparent; color: #7DD3FC; font-size: 14px; font-weight: 600; }
-QFrame#msgCard QLabel { background: transparent; }
-QLabel#messageTitle { color: #E6EAF2; font-size: 16px; font-weight: bold; }
-QLabel#messageContent { background: transparent; color: #A9B4C8; font-size: 14px; }
-QLabel#groupBadge { background: #161C28; border: 1px solid #263047; border-radius: 6px; color: #8D99AE; padding: 2px 7px; font-size: 11px; }
-QLabel#kbtag { background: #0F2A3D; border-radius: 6px; color: #7DD3FC; padding: 3px 8px; font-size: 12px; font-weight: bold; }
-QLabel#sectionheading { color: #8D99AE; font-size: 12px; font-weight: bold; padding: 4px 2px; }
-QLabel#appTitle { background: transparent; color: #E6EAF2; font-size: 18px; font-weight: bold; }
-QLabel#sidebarSubtitle { background: transparent; color: #8D99AE; font-size: 11px; }
-QLabel#pageTitle { color: #E6EAF2; font-size: 26px; font-weight: bold; }
-QLabel#pageSubtitle { color: #8D99AE; font-size: 13px; }
-QLabel#messageCount { background: #161C28; border: 1px solid #263047; border-radius: 8px; color: #A9B4C8; padding: 3px 9px; font-size: 12px; }
-QFrame#emptyState { background: transparent; }
-QLabel#emptyIcon { background: #181E2B; border: 1px solid #263047; border-radius: 16px; color: #64748b; font-size: 30px; }
-QLabel#emptyTitle { color: #E6EAF2; font-size: 18px; font-weight: bold; }
-QLabel#emptyDescription { color: #8D99AE; font-size: 12px; }
-QFrame#cardDivider { background: #263047; max-height: 1px; }
+QLabel#messageTitle { color: #FFFFFF; font-size: 15px; font-weight: bold; }
+QLabel#messageContent { color: #AEB6CC; font-size: 13px; }
+QLabel#kbtag { background: rgba(14, 165, 233, 0.16); border: 1px solid rgba(14, 165, 233, 0.35); border-radius: 7px; color: #7DD3FC; padding: 2px 8px; font-size: 11px; font-weight: bold; }
+QLabel#sectionheading { color: #8A93AD; font-size: 12px; font-weight: bold; padding: 4px 2px; }
+QLabel#settingsHeading { color: #7DD3FC; font-size: 13px; font-weight: bold; padding-top: 6px; }
+QFrame#settingsCard { background: rgba(255, 255, 255, 0.04); border: 1px solid rgba(255, 255, 255, 0.08); border-radius: 14px; }
+QLabel#appTitle { font-size: 19px; font-weight: 800; }
+QLabel#pageTitle { color: #FFFFFF; font-size: 26px; font-weight: bold; }
+QLabel#pageSubtitle { color: #8A93AD; font-size: 13px; }
+QLabel#messageCount { background: rgba(255, 255, 255, 0.07); border: 1px solid rgba(255, 255, 255, 0.1); border-radius: 9px; color: #C9D1E4; padding: 2px 10px; font-size: 12px; }
+QLabel#emptyIcon { background: rgba(255, 255, 255, 0.05); border: 1px solid rgba(255, 255, 255, 0.1); border-radius: 18px; color: #64748B; font-size: 30px; }
+QLabel#emptyTitle { color: #EEF1FA; font-size: 18px; font-weight: bold; }
+QLabel#emptyDescription { color: #8A93AD; font-size: 12px; }
 QScrollBar:vertical { background: transparent; width: 10px; border: none; margin: 0px; padding: 0px; border-radius: 5px; }
-QScrollBar::handle:vertical { background: #2B3A55; min-height: 44px; border: none; border-radius: 5px; }
-QScrollBar::handle:vertical:hover { background: #38BDF8; }
+QScrollBar::handle:vertical { background: rgba(255, 255, 255, 0.12); min-height: 44px; border: none; border-radius: 5px; }
+QScrollBar::handle:vertical:hover { background: #0EA5E9; }
 QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical,
 QScrollBar::up-arrow:vertical, QScrollBar::down-arrow:vertical,
 QScrollBar::add-page:vertical, QScrollBar::sub-page:vertical { background: none; border: none; height: 0px; }
-QFrame#searchBox { background: #161C28; border: 1px solid #263047; border-radius: 12px; }
-QFrame#searchBox QLineEdit { background: transparent; border: none; padding: 8px 4px; }
-QLabel#searchIcon { color: #8D99AE; padding-left: 4px; background: transparent; }
-QPushButton#copyMessage { background: #0F2A3D; border: 1px solid #1D4E6E; color: #7DD3FC; font-weight: bold; padding: 4px 10px; }
-QPushButton#copyMessage:hover { background: #12324A; border-color: #38BDF8; }
-QPushButton#cardAction, QPushButton#deleteAction { background: transparent; border: none; border-radius: 8px; padding: 0px; }
-QPushButton#cardAction:hover, QPushButton#deleteAction:hover { background: #1F2738; }
-QPushButton#allMessagesButton, QPushButton#favoritesButton { background: #12324A; border: 1px solid #1D4E6E; color: #FFFFFF; font-weight: bold; padding: 10px 14px; text-align: right; }
-QPushButton#allMessagesButton:!checked, QPushButton#favoritesButton:!checked { background: transparent; border-color: transparent; color: #B4BECF; font-weight: normal; }
-QPushButton#allMessagesButton:!checked:hover, QPushButton#favoritesButton:!checked:hover { background: #1B2336; color: #E6EAF2; }
-QPushButton#starButton { background: transparent; border: none; color: #8D99AE; font-size: 18px; padding: 0; }
-QPushButton#starButton:hover { background: transparent; color: #FBBF24; }
+QFrame#searchBox QLineEdit { background: transparent; border: none; padding: 8px 4px; font-size: 14px; }
+QPushButton#cardAction, QPushButton#deleteAction, QPushButton#starButton { background: rgba(255, 255, 255, 0.06); border: 1px solid rgba(255, 255, 255, 0.1); border-radius: 9px; padding: 0px; color: #C9D1E4; font-size: 15px; font-weight: normal; }
+QPushButton#cardAction:hover, QPushButton#starButton:hover { background: qlineargradient(x1:0, y1:0, x2:1, y2:1, stop:0 #0EA5E9, stop:1 #2563EB); border-color: transparent; color: #FFFFFF; }
+QPushButton#deleteAction:hover { background: #EF4444; border-color: transparent; }
 QPushButton#starButton:checked { color: #FBBF24; }
+QCheckBox { spacing: 8px; }
+QCheckBox::indicator { width: 18px; height: 18px; border-radius: 6px; border: 1px solid rgba(255, 255, 255, 0.25); background: rgba(255, 255, 255, 0.05); }
+QCheckBox::indicator:checked { border-color: transparent; background: qlineargradient(x1:0, y1:0, x2:1, y2:1, stop:0 #0EA5E9, stop:1 #2563EB); }
+QPushButton#segment { background: rgba(255, 255, 255, 0.05); border: 1px solid rgba(255, 255, 255, 0.1); color: #B7BED3; border-radius: 10px; padding: 8px 10px; }
+QPushButton#segment:hover { border-color: #0EA5E9; color: #FFFFFF; }
+QPushButton#segment:checked { background: qlineargradient(x1:0, y1:0, x2:1, y2:1, stop:0 #0EA5E9, stop:1 #2563EB); border-color: transparent; color: #FFFFFF; }
+QScrollArea, QScrollArea > QWidget > QWidget { background: transparent; }
 """
 
 
@@ -332,6 +320,8 @@ class MessageListWidget(QListWidget):
 
 
 class GroupListWidget(QListWidget):
+    """قايمة المجموعات: شريط منوّر بيتزحلق لحد المجموعة المختارة."""
+
     def __init__(self, parent=None):
         super().__init__(parent)
         self.message_drop_handler = None
@@ -339,6 +329,58 @@ class GroupListWidget(QListWidget):
         self.setDefaultDropAction(Qt.DropAction.MoveAction)
         self.setDragEnabled(True)
         self.setAcceptDrops(True)
+        self.animations_enabled = True
+        self._indicator = QRectF()
+        self._indicator_anim = QVariantAnimation(self)
+        self._indicator_anim.setDuration(450)
+        self._indicator_anim.setEasingCurve(QEasingCurve.Type.OutBack)
+        self._indicator_anim.valueChanged.connect(self._set_indicator)
+        self.currentItemChanged.connect(lambda *_: self.move_indicator(True))
+        self.verticalScrollBar().valueChanged.connect(lambda *_: self.move_indicator(False))
+
+    def _set_indicator(self, rect):
+        self._indicator = QRectF(rect)
+        self.viewport().update()
+
+    def move_indicator(self, animate=True):
+        item = self.currentItem()
+        if item is None:
+            self._indicator_anim.stop()
+            self._set_indicator(QRectF())
+            return
+        target = QRectF(self.visualItemRect(item)).adjusted(1, 2, -1, -2)
+        if not animate or not self.animations_enabled or self._indicator.isNull():
+            self._indicator_anim.stop()
+            self._set_indicator(target)
+            return
+        self._indicator_anim.stop()
+        self._indicator_anim.setStartValue(QRectF(self._indicator))
+        self._indicator_anim.setEndValue(target)
+        self._indicator_anim.start()
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        QTimer.singleShot(0, lambda: self.move_indicator(False))
+
+    def paintEvent(self, event):
+        if not self._indicator.isNull():
+            painter = QPainter(self.viewport())
+            painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+            rect = self._indicator
+            for spread, alpha in ((7, 18), (4, 30), (2, 45)):
+                glow = QPainterPath()
+                glow.addRoundedRect(rect.adjusted(-spread, -spread, spread, spread), 14 + spread, 14 + spread)
+                painter.fillPath(glow, effects.qcolor(effects.ACCENT, alpha))
+            path = QPainterPath()
+            path.addRoundedRect(rect, 14, 14)
+            gradient = QLinearGradient(rect.topLeft(), rect.topRight())
+            gradient.setColorAt(0, effects.qcolor(effects.ACCENT_2, 105))
+            gradient.setColorAt(1, effects.qcolor(effects.ACCENT, 125))
+            painter.fillPath(path, QBrush(gradient))
+            painter.setPen(QPen(effects.qcolor("#FFFFFF", 40), 1))
+            painter.drawPath(path)
+            painter.end()
+        super().paintEvent(event)
 
     def dropEvent(self, event):
         mime = event.mimeData()
@@ -365,7 +407,7 @@ class SearchBox(QFrame):
         layout.setSpacing(8)
         icon = QLabel()
         icon.setObjectName("searchIcon")
-        icon.setPixmap(svg_pixmap("search", "#8D99AE", 18))
+        icon.setPixmap(svg_pixmap("search", "#7DD3FC", 18))
         icon.setFixedWidth(20)
         icon.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.input = QLineEdit()
@@ -396,8 +438,26 @@ class SearchBox(QFrame):
     def textChanged(self):
         return self.input.textChanged
 
+    def paintEvent(self, event):
+        # حدود متدرّجة بتتحرك (بتتحدّث مع كل فريم من الخلفية المتحركة)
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        rect = QRectF(self.rect()).adjusted(1, 1, -1, -1)
+        path = QPainterPath()
+        path.addRoundedRect(rect, 14, 14)
+        painter.fillPath(path, effects.qcolor("#0A1424", 235))
+        focused = self.input.hasFocus()
+        painter.setPen(effects.gradient_border_pen(rect, effects.phase(6), 2.2 if focused else 1.6))
+        painter.drawPath(path)
+        painter.end()
+
 
 class MessageCard(QFrame):
+    """كارت الرسالة: الضغط عليه بيلصقها، وفيه تعديل وحذف ونجمة.
+
+    بيرسم نفسه: خلفية زجاجية، ولما الماوس يقف عليه حدود متدرّجة بتلف ولمعة
+    بتمشي ورا الماوس وجلو أزرق تحته.
+    """
     copy_requested = pyqtSignal(int)
     edit_requested = pyqtSignal(int)
     delete_requested = pyqtSignal(int)
@@ -408,83 +468,207 @@ class MessageCard(QFrame):
     drag_moved = pyqtSignal(int, QPoint)
     drag_finished = pyqtSignal(int, QPoint)
 
-    def __init__(self, message, group_name, parent=None, draggable=False):
+    RADIUS = 18
+
+    def __init__(self, message, group_name, parent=None, draggable=False, color="#0EA5E9"):
         super().__init__(parent)
         self.message_id = message["id"]
         self.draggable = draggable
+        self.dragging = False
+        self.animations_enabled = True
         self._drag_start_position = None
         self._dragging = False
+        self._hover = 0.0
+        self._flash = 0.0
+        self._ripple_center = QPointF()
         self.setObjectName("msgCard")
         self.setFixedSize(CARD_MIN_WIDTH + 52, CARD_HEIGHT)
+        self.setCursor(Qt.CursorShape.PointingHandCursor)
+
+        self._hover_anim = QVariantAnimation(self)
+        self._hover_anim.setDuration(260)
+        self._hover_anim.setEasingCurve(QEasingCurve.Type.OutCubic)
+        self._hover_anim.valueChanged.connect(self._set_hover)
+        self._flash_anim = QVariantAnimation(self)
+        self._flash_anim.setDuration(650)
+        self._flash_anim.setStartValue(0.0)
+        self._flash_anim.setEndValue(1.0)
+        self._flash_anim.valueChanged.connect(self._set_flash)
 
         layout = QVBoxLayout(self)
         layout.setContentsMargins(16, 14, 16, 12)
-        layout.setSpacing(10)
+        layout.setSpacing(6)
 
         title_row = QHBoxLayout()
         title_row.setSpacing(8)
+        dot = QLabel()
+        dot.setPixmap(effects.dot_icon(color, 12).pixmap(12, 12))
+        dot.setFixedSize(14, 14)
+        title_row.addWidget(dot)
         title = QLabel(message["name"])
         title.setObjectName("messageTitle")
         title.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
         title.setWordWrap(True)
         title.setMaximumHeight(46)
         title_row.addWidget(title, 1)
-        star_button = QPushButton("★" if message.get("starred") else "☆")
+
+        star_button = QPushButton()
         star_button.setObjectName("starButton")
         star_button.setCheckable(True)
         star_button.setChecked(bool(message.get("starred")))
         star_button.setToolTip("تمييز بنجمة")
-        star_button.setFixedSize(30, 30)
-        star_button.setCursor(Qt.CursorShape.PointingHandCursor)
+        star_button.setIconSize(QSize(15, 15))
+        star_icons = (make_icon("star", "#C9D1E4", 15), make_icon("star_filled", "#FBBF24", 15))
+        star_button.setIcon(star_icons[star_button.isChecked()])
 
         def on_star(checked, button=star_button):
-            button.setText("★" if checked else "☆")
+            button.setIcon(star_icons[bool(checked)])
             self.star_toggled.emit(self.message_id, checked)
 
         star_button.toggled.connect(on_star)
-        title_row.addWidget(star_button)
-        drag_handle = QLabel("⠿")
-        drag_handle.setToolTip("اسحب لترتيب الرسالة أو نقلها")
-        drag_handle.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
-        title_row.addWidget(drag_handle)
+        edit_button = IconButton("pencil", "#C9D1E4", "#FFFFFF", size=15)
+        edit_button.setObjectName("cardAction")
+        edit_button.setToolTip("تعديل الرسالة")
+        edit_button.clicked.connect(lambda: self.edit_requested.emit(self.message_id))
+        delete_button = IconButton("trash", "#C9D1E4", "#FFFFFF", size=15)
+        delete_button.setObjectName("deleteAction")
+        delete_button.setToolTip("حذف الرسالة")
+        delete_button.clicked.connect(lambda: self.delete_requested.emit(self.message_id))
+        # مفيش graphics effect على الزراير: تأثير جوه تأثير (الجلو بتاع الكارت)
+        # بيخلي Qt يرسمها في أماكن غلط.
+        for button in (star_button, edit_button, delete_button):
+            button.setFixedSize(30, 30)
+            button.setCursor(Qt.CursorShape.PointingHandCursor)
+            title_row.addWidget(button)
         layout.addLayout(title_row)
 
-        content = QLabel(message["content"] or ("[صورة]" if message["has_image"] else ""))
+        content = QLabel(message["content"])
         content.setObjectName("messageContent")
         content.setWordWrap(True)
         content.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignTop)
         content.setSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Ignored)
         layout.addWidget(content, 1)
 
-        footer = QHBoxLayout()
-        footer.setSpacing(2)
-        edit_button = IconButton("pencil", "#8D99AE", "#38BDF8")
-        edit_button.setObjectName("cardAction")
-        edit_button.setToolTip("تعديل الرسالة")
-        edit_button.setFixedSize(32, 32)
-        edit_button.clicked.connect(lambda: self.edit_requested.emit(self.message_id))
-        delete_button = IconButton("trash", "#8D99AE", "#F87171")
-        delete_button.setObjectName("deleteAction")
-        delete_button.setToolTip("حذف الرسالة")
-        delete_button.setFixedSize(32, 32)
-        delete_button.clicked.connect(lambda: self.delete_requested.emit(self.message_id))
-        footer.addWidget(edit_button)
-        footer.addWidget(delete_button)
         keybind = message.get("keybind")
-        if keybind:
-            footer.addSpacing(6)
-            keybind_label = QLabel(keybind)
-            keybind_label.setObjectName("kbtag")
-            footer.addWidget(keybind_label)
-        footer.addStretch(1)
-        copy_button = QPushButton("نسخ ولصق")
-        copy_button.setObjectName("copyMessage")
-        copy_button.clicked.connect(lambda: self.copy_requested.emit(self.message_id))
-        footer.addWidget(copy_button)
-        layout.addLayout(footer)
-        if group_name:
-            self.setToolTip(f"المجموعة: {group_name}")
+        if keybind or group_name:
+            footer = QHBoxLayout()
+            footer.setSpacing(6)
+            if keybind:
+                keybind_label = QLabel(keybind)
+                keybind_label.setObjectName("kbtag")
+                footer.addWidget(keybind_label)
+            if group_name:
+                group_label = QLabel(group_name)
+                group_label.setObjectName("kbtag")
+                footer.addWidget(group_label)
+            footer.addStretch(1)
+            layout.addLayout(footer)
+        for label in self.findChildren(QLabel):
+            label.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
 
+    # -- الحركة
+    def _set_hover(self, value):
+        self._hover = value
+        self.apply_glow(max(value, 1.0 if self.dragging else 0.0))
+        self.update()
+
+    def apply_glow(self, strength):
+        """جلو أزرق تحت الكارت. ما بيلمسش تأثير الظهور التدريجي لو شغال."""
+        effect = self.graphicsEffect()
+        if effect is not None and not isinstance(effect, QGraphicsDropShadowEffect):
+            return
+        if strength <= 0.02:
+            if effect is not None:
+                self.setGraphicsEffect(None)
+            return
+        if effect is None:
+            effect = QGraphicsDropShadowEffect(self)
+            effect.setOffset(0, 10)
+            self.setGraphicsEffect(effect)
+        effect.setBlurRadius(48 * strength)
+        effect.setColor(effects.qcolor(effects.ACCENT, 170 * strength))
+
+    def set_dragging(self, dragging):
+        self.dragging = dragging
+        self.apply_glow(1.0 if dragging else self._hover)
+        self.update()
+
+    def _set_flash(self, value):
+        self._flash = value
+        self.update()
+
+    def _animate_hover(self, target):
+        self._hover_anim.stop()
+        if not self.animations_enabled:
+            self._set_hover(target)
+            return
+        self._hover_anim.setStartValue(float(self._hover))
+        self._hover_anim.setEndValue(float(target))
+        self._hover_anim.start()
+
+    def flash_success(self, local_point=None):
+        """موجة من مكان الضغطة والكارت يتملّي أخضر ومكتوب عليه اتلصقت."""
+        self._ripple_center = QPointF(local_point) if local_point is not None else QPointF(self.rect().center())
+        self._flash_anim.stop()
+        self._flash_anim.start()
+
+    def enterEvent(self, event):
+        self._animate_hover(1.0)
+        super().enterEvent(event)
+
+    def leaveEvent(self, event):
+        self._animate_hover(0.0)
+        super().leaveEvent(event)
+
+    def paintEvent(self, event):
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        rect = QRectF(self.rect()).adjusted(1, 1, -1, -1)
+        path = QPainterPath()
+        path.addRoundedRect(rect, self.RADIUS, self.RADIUS)
+        painter.fillPath(path, effects.qcolor("#0E1A2E", 175 if not self.dragging else 230))
+
+        hover = max(self._hover, 1.0 if self.dragging else 0.0)
+        if hover > 0:
+            mouse = self.mapFromGlobal(QCursor.pos())
+            glare = QRadialGradient(QPointF(mouse), rect.width() * 0.55)
+            glare.setColorAt(0, effects.qcolor("#FFFFFF", 26 * hover))
+            glare.setColorAt(1, effects.qcolor("#FFFFFF", 0))
+            painter.fillPath(path, QBrush(glare))
+
+        painter.setPen(QPen(effects.qcolor("#FFFFFF", 22), 1))
+        painter.drawPath(path)
+        if hover > 0:
+            angle = effects.phase(2.5) * 360 if self.animations_enabled else 45
+            conical = QConicalGradient(rect.center(), -angle)
+            conical.setColorAt(0.0, effects.qcolor(effects.ACCENT, 255 * hover))
+            conical.setColorAt(0.18, effects.qcolor(effects.ACCENT_2, 255 * hover))
+            conical.setColorAt(0.42, effects.qcolor(effects.ACCENT_2, 0))
+            conical.setColorAt(0.85, effects.qcolor(effects.ACCENT, 0))
+            conical.setColorAt(1.0, effects.qcolor(effects.ACCENT, 255 * hover))
+            painter.setPen(QPen(QBrush(conical), 1.6))
+            painter.drawPath(path)
+
+        if 0 < self._flash < 1:
+            t = self._flash
+            painter.save()
+            painter.setClipPath(path)
+            radius = (rect.width() + rect.height()) * t
+            painter.setPen(Qt.PenStyle.NoPen)
+            painter.setBrush(effects.qcolor("#FFFFFF", 90 * (1 - t)))
+            painter.drawEllipse(self._ripple_center, radius, radius)
+            painter.restore()
+            fade = min(1.0, t * 4) * (1 - max(0.0, (t - 0.7) / 0.3))
+            painter.fillPath(path, effects.qcolor("#10B981", 225 * fade))
+            painter.setPen(effects.qcolor("#FFFFFF", 255 * fade))
+            font = painter.font()
+            font.setPointSize(13)
+            font.setBold(True)
+            painter.setFont(font)
+            painter.drawText(rect, Qt.AlignmentFlag.AlignCenter, "✓ اتلصقت")
+        painter.end()
+
+    # -- الماوس (الضغط = لصق، السحب = ترتيب)
     def mousePressEvent(self, event):
         if event.button() == Qt.MouseButton.LeftButton:
             self._drag_start_position = event.position().toPoint()
@@ -513,6 +697,7 @@ class MessageCard(QFrame):
             if was_dragging:
                 self.drag_finished.emit(self.message_id, event.globalPosition().toPoint())
             elif self.rect().contains(event.position().toPoint()):
+                self._ripple_center = QPointF(event.position())
                 self.clicked.emit(self.message_id)
             event.accept()
             return
@@ -634,12 +819,11 @@ class KeybindCaptureDialog(QDialog):
 
 
 class MessageEditorDialog(QDialog):
-    def __init__(self, parent=None, name="", content="", keybind=None, image=None):
+    def __init__(self, parent=None, name="", content="", keybind=None):
         super().__init__(parent)
         self.setWindowTitle("Message")
-        self.resize(460, 440)
+        self.resize(460, 400)
         self.keybind = keybind
-        self.image = image
         layout = QVBoxLayout(self)
         layout.addWidget(QLabel("Name"))
         self.name_edit = QLineEdit(name)
@@ -649,21 +833,6 @@ class MessageEditorDialog(QDialog):
         self.content_edit.setPlainText(content)
         self.content_edit.setMinimumHeight(160)
         layout.addWidget(self.content_edit)
-
-        image_row = QHBoxLayout()
-        self.image_status = QLabel()
-        self.image_preview = QLabel()
-        self.image_preview.setFixedSize(72, 56)
-        add_image_btn = QPushButton("أضف صورة من الحافظة")
-        add_image_btn.clicked.connect(self._capture_clipboard_image)
-        remove_image_btn = QPushButton("إزالة الصورة")
-        remove_image_btn.clicked.connect(self._remove_image)
-        image_row.addWidget(self.image_preview)
-        image_row.addWidget(self.image_status, 1)
-        image_row.addWidget(add_image_btn)
-        image_row.addWidget(remove_image_btn)
-        layout.addLayout(image_row)
-        self._update_image_preview()
 
         kb_row = QHBoxLayout()
         self.kb_label = QLabel(keybind or "No keybind")
@@ -689,42 +858,8 @@ class MessageEditorDialog(QDialog):
             self.keybind = dlg.combo
             self.kb_label.setText(dlg.combo)
 
-    def _capture_clipboard_image(self):
-        image = QApplication.clipboard().image()
-        if image.isNull():
-            QMessageBox.information(self, "لا توجد صورة", "انسخ صورة إلى الحافظة أولًا.")
-            return
-        buffer = QBuffer()
-        if not buffer.open(QIODevice.OpenModeFlag.WriteOnly):
-            show_error_dialog(self, "Image capture failed", "Could not open a buffer to save the clipboard image")
-            return
-        if not image.save(buffer, "PNG"):
-            show_error_dialog(self, "Image capture failed", "Could not encode the clipboard image")
-            return
-        self.image = bytes(buffer.data())
-        self._update_image_preview()
-
-    def _remove_image(self):
-        self.image = None
-        self._update_image_preview()
-
-    def _update_image_preview(self):
-        image = QImage.fromData(self.image) if self.image else QImage()
-        if image.isNull():
-            self.image_preview.clear()
-            self.image_status.setText("لا توجد صورة")
-            return
-        self.image_preview.setPixmap(
-            QPixmap.fromImage(image).scaled(
-                self.image_preview.size(),
-                Qt.AspectRatioMode.KeepAspectRatio,
-                Qt.TransformationMode.SmoothTransformation,
-            )
-        )
-        self.image_status.setText("تم حفظ الصورة")
-
     def values(self):
-        return self.name_edit.text().strip(), self.content_edit.toPlainText(), self.keybind, self.image
+        return self.name_edit.text().strip(), self.content_edit.toPlainText(), self.keybind
 
 
 def relative_time_ar(ms):
@@ -739,81 +874,293 @@ def relative_time_ar(ms):
 
 
 class SettingsDialog(QDialog):
+    _signed_in = pyqtSignal(object, object)
+
     def __init__(self, parent, store, on_change, sync=None):
         super().__init__(parent)
         self.setWindowTitle("الإعدادات")
-        self.resize(460, 380)
+        self.resize(560, 640)
         self.store = store
         self.on_change = on_change
         self.sync = sync
-        layout = QVBoxLayout(self)
-        layout.setSpacing(10)
+        self._flow = None
+        self._signed_in.connect(self._on_signed_in)
 
+        outer = QVBoxLayout(self)
+        outer.setContentsMargins(0, 0, 0, 14)
+        outer.setSpacing(10)
+        scroll = QScrollArea()
+        scroll.setWidgetResizable(True)
+        scroll.setFrameShape(QFrame.Shape.NoFrame)
+        page = QWidget()
+        layout = QVBoxLayout(page)
+        layout.setContentsMargins(20, 18, 20, 8)
+        layout.setSpacing(8)
+        scroll.setWidget(page)
+        outer.addWidget(scroll, 1)
+
+        # ---- الاختصارات
+        card = self._section(layout, "الاختصارات")
         row = QHBoxLayout()
-        row.addWidget(QLabel("اختصار إظهار/إخفاء النافذة"))
+        row.addWidget(QLabel("اختصار إظهار وإخفاء النافذة"))
+        row.addStretch(1)
         self.toggle_btn = QPushButton(store.get_setting("toggle_window_keybind") or "غير محدد")
+        self.toggle_btn.setObjectName("secondary")
         self.toggle_btn.clicked.connect(self._set_toggle)
         row.addWidget(self.toggle_btn)
-        layout.addLayout(row)
+        card.addLayout(row)
 
-        layout.addSpacing(6)
-        heading = QLabel("المزامنة مع GitHub (مستودع خاص)")
-        heading.setObjectName("sectionheading")
-        layout.addWidget(heading)
-        hint = QLabel("بياناتك بتتخزن في مستودع Private عندك، وأي تعديل بيظهر على الجهاز التاني.")
+        # ---- المزامنة
+        card = self._section(layout, "المزامنة")
+        hint = QLabel("رسايلك بتتزامن بين أجهزتك. اختار المكان اللي هتتحفظ فيه:")
         hint.setObjectName("pageSubtitle")
         hint.setWordWrap(True)
-        layout.addWidget(hint)
+        card.addWidget(hint)
+        segments = QHBoxLayout()
+        segments.setSpacing(6)
+        self._provider_buttons = {}
+        for key, label in (("google", "جوجل درايف"), ("github", "جيت هب"), ("", "بدون مزامنة")):
+            button = QPushButton(label)
+            button.setObjectName("segment")
+            button.setCheckable(True)
+            button.setCursor(Qt.CursorShape.PointingHandCursor)
+            button.clicked.connect(lambda _=False, k=key: self._choose_provider(k))
+            segments.addWidget(button)
+            self._provider_buttons[key] = button
+        card.addLayout(segments)
 
+        # جوجل
+        self.google_panel = QWidget()
+        google = QVBoxLayout(self.google_panel)
+        google.setContentsMargins(0, 6, 0, 0)
+        google.setSpacing(8)
+        google_hint = QLabel("البرنامج بيحفظ ملف واحد في فولدر مخفي خاص بيه جوه الدرايف بتاعك، ومايقدرش يشوف أي ملف تاني.")
+        google_hint.setObjectName("pageSubtitle")
+        google_hint.setWordWrap(True)
+        google.addWidget(google_hint)
+        self.google_account = QLabel("")
+        self.google_account.setWordWrap(True)
+        google.addWidget(self.google_account)
+        google_buttons = QHBoxLayout()
+        self.google_sign_btn = QPushButton("تسجيل الدخول بجوجل")
+        self.google_sign_btn.clicked.connect(self._google_sign_in)
+        self.google_out_btn = QPushButton("تسجيل الخروج")
+        self.google_out_btn.setObjectName("secondary")
+        self.google_out_btn.clicked.connect(self._google_sign_out)
+        google_buttons.addWidget(self.google_sign_btn)
+        google_buttons.addWidget(self.google_out_btn)
+        google_buttons.addStretch(1)
+        google.addLayout(google_buttons)
+        card.addWidget(self.google_panel)
+
+        # جيت هب
+        self.github_panel = QWidget()
+        github = QVBoxLayout(self.github_panel)
+        github.setContentsMargins(0, 6, 0, 0)
+        github.setSpacing(6)
+        github_hint = QLabel("بياناتك بتتخزن في مستودع خاص عندك على جيت هب.")
+        github_hint.setObjectName("pageSubtitle")
+        github_hint.setWordWrap(True)
+        github.addWidget(github_hint)
+        github.addWidget(QLabel("اسم المستودع"))
         self.repo_edit = QLineEdit(store.get_setting("sync_repo") or "")
         self.repo_edit.setPlaceholderText("username/repo-name")
         self.repo_edit.setLayoutDirection(Qt.LayoutDirection.LeftToRight)
-        layout.addWidget(QLabel("اسم المستودع"))
-        layout.addWidget(self.repo_edit)
-
+        github.addWidget(self.repo_edit)
+        github.addWidget(QLabel("التوكن"))
         self.token_edit = QLineEdit()
         self.token_edit.setEchoMode(QLineEdit.EchoMode.Password)
         self.token_edit.setLayoutDirection(Qt.LayoutDirection.LeftToRight)
         has_token = bool(load_token(store))
         self.token_edit.setPlaceholderText(
-            "محفوظ — اتركه فاضي للإبقاء عليه" if has_token else "github_pat_... (صلاحية Contents: Read and write)"
+            "محفوظ — اتركه فاضي للإبقاء عليه" if has_token else "github_pat_... (Contents: Read and write)"
         )
-        layout.addWidget(QLabel("التوكن"))
-        layout.addWidget(self.token_edit)
-
-        buttons = QHBoxLayout()
+        github.addWidget(self.token_edit)
+        github_buttons = QHBoxLayout()
         self.connect_btn = QPushButton("حفظ واختبار الاتصال")
-        self.connect_btn.setObjectName("primary")
         self.connect_btn.clicked.connect(self._connect)
-        self.sync_btn = QPushButton("مزامنة الآن")
-        self.sync_btn.clicked.connect(self._sync_now)
-        buttons.addWidget(self.connect_btn)
-        buttons.addWidget(self.sync_btn)
-        layout.addLayout(buttons)
+        github_buttons.addWidget(self.connect_btn)
+        github_buttons.addStretch(1)
+        github.addLayout(github_buttons)
+        card.addWidget(self.github_panel)
 
+        sync_row = QHBoxLayout()
         self.status_label = QLabel("")
         self.status_label.setWordWrap(True)
-        layout.addWidget(self.status_label)
+        sync_row.addWidget(self.status_label, 1)
+        self.sync_btn = QPushButton("مزامنة الآن")
+        self.sync_btn.setObjectName("secondary")
+        self.sync_btn.clicked.connect(self._sync_now)
+        sync_row.addWidget(self.sync_btn)
+        card.addLayout(sync_row)
 
-        layout.addSpacing(6)
-        update_heading = QLabel("التحديثات")
-        update_heading.setObjectName("sectionheading")
-        layout.addWidget(update_heading)
+        # ---- النسخ الاحتياطي
+        card = self._section(layout, "النسخ الاحتياطي")
+        backup_hint = QLabel("احفظ نسخة من كل رسايلك في ملف، أو رجّعها، أو انقل رسايلك من برنامج ديتو.")
+        backup_hint.setObjectName("pageSubtitle")
+        backup_hint.setWordWrap(True)
+        card.addWidget(backup_hint)
+        backup_row = QHBoxLayout()
+        backup_row.setSpacing(8)
+        for text, icon, handler in (
+            ("تصدير نسخة", "database", "_export_messages"),
+            ("استرجاع نسخة", "folder", "_import_messages"),
+            ("استيراد من ديتو", "plus", "_import_ditto"),
+        ):
+            button = QPushButton("  " + text)
+            button.setObjectName("secondary")
+            button.setIcon(make_icon(icon, "#7DD3FC", 16))
+            button.clicked.connect(lambda _=False, h=handler: getattr(self.parent(), h)())
+            backup_row.addWidget(button)
+        card.addLayout(backup_row)
+
+        # ---- الشكل
+        card = self._section(layout, "الشكل")
+        self.animations_check = QCheckBox("تشغيل الأنيميشن والخلفية المتحركة")
+        self.animations_check.setChecked(store.get_setting("ui_animations") != "0")
+        self.animations_check.toggled.connect(self._set_animations)
+        card.addWidget(self.animations_check)
+        anim_hint = QLabel("لو الجهاز ضعيف أو البرنامج تقيل، اقفلها.")
+        anim_hint.setObjectName("pageSubtitle")
+        card.addWidget(anim_hint)
+
+        # ---- التحديثات
+        card = self._section(layout, "التحديثات")
         update_row = QHBoxLayout()
         update_row.addWidget(QLabel(f"النسخة الحالية: {__version__}"))
         update_row.addStretch(1)
         self.update_btn = QPushButton("التحقق من التحديثات")
+        self.update_btn.setObjectName("secondary")
         self.update_btn.clicked.connect(self._check_updates)
         update_row.addWidget(self.update_btn)
-        layout.addLayout(update_row)
+        card.addLayout(update_row)
         self.update_label = QLabel("")
         self.update_label.setWordWrap(True)
-        layout.addWidget(self.update_label)
+        self.update_label.hide()
+        card.addWidget(self.update_label)
         layout.addStretch(1)
 
+        close_row = QHBoxLayout()
+        close_row.setContentsMargins(20, 0, 20, 0)
+        close_row.addStretch(1)
         close_btn = QPushButton("إغلاق")
+        close_btn.setMinimumWidth(120)
         close_btn.clicked.connect(self.accept)
-        layout.addWidget(close_btn)
+        close_row.addWidget(close_btn)
+        outer.addLayout(close_row)
+
+        self._provider = self.sync.provider() if self.sync is not None else ""
+        self._refresh_sync_ui()
+
+    def _section(self, layout, title):
+        heading = QLabel(title)
+        heading.setObjectName("settingsHeading")
+        layout.addWidget(heading)
+        frame = QFrame()
+        frame.setObjectName("settingsCard")
+        inner = QVBoxLayout(frame)
+        inner.setContentsMargins(16, 12, 16, 12)
+        inner.setSpacing(8)
+        layout.addWidget(frame)
+        return inner
+
+    def done(self, result):
+        if self._flow is not None:
+            self._flow.cancel()
+        super().done(result)
+
+    # -- المزامنة
+    def _refresh_sync_ui(self):
+        for key, button in self._provider_buttons.items():
+            button.setChecked(key == self._provider)
+        self.google_panel.setVisible(self._provider == "google")
+        self.github_panel.setVisible(self._provider == "github")
+        signed = bool(gdrive.load_refresh_token(self.store)) if self._provider == "google" else False
+        email = self.store.get_setting("sync_google_email") or ""
+        if self._flow is not None:
+            self.google_account.setText("كمّل تسجيل الدخول في المتصفح...")
+            self.google_sign_btn.setText("إلغاء")
+        elif signed:
+            self.google_account.setText(f"متصل بحساب:\n{email}" if email else "متصل بحساب جوجل ✓")
+            self.google_sign_btn.setText("تغيير الحساب")
+        else:
+            self.google_account.setText("مش مسجل دخول")
+            self.google_sign_btn.setText("تسجيل الدخول بجوجل")
+        self.google_out_btn.setVisible(signed and self._flow is None)
+        self.sync_btn.setVisible(self._provider != "")
+
+    def _choose_provider(self, key):
+        if key == self._provider:
+            self._refresh_sync_ui()
+            return
+        self._provider = key
+        if self.sync is not None:
+            self.sync.reset_progress()
+        self.store.set_setting("sync_provider", key or "none")
+        self._say("")
+        self._refresh_sync_ui()
+        self.on_change()
+        if self.sync is not None and self.sync.configured():
+            self.sync.sync_now("setup")
+
+    def _google_sign_in(self):
+        if self._flow is not None:
+            self._flow.cancel()
+            return
+        if not gdrive.available():
+            self._say("إعدادات جوجل مش موجودة في النسخة دي من البرنامج", ok=False)
+            return
+        flow = gdrive.SignInFlow()
+        self._flow = flow
+        self._say("فتحنا صفحة جوجل في المتصفح، اختار حسابك ووافق.")
+        self._refresh_sync_ui()
+
+        def work():
+            try:
+                self._signed_in.emit(flow.run(), None)
+            except Exception as error:  # noqa: BLE001
+                self._signed_in.emit(None, error)
+
+        threading.Thread(target=work, daemon=True).start()
+
+    def _on_signed_in(self, result, error):
+        self._flow = None
+        if error is not None:
+            self._say(str(error), ok=False)
+            self._refresh_sync_ui()
+            return
+        old = gdrive.load_refresh_token(self.store)
+        previous_email = self.store.get_setting("sync_google_email") or ""
+        secure = gdrive.save_refresh_token(self.store, result["refresh_token"])
+        self.store.set_setting("sync_google_email", result["email"])
+        if old and old != result["refresh_token"]:
+            threading.Thread(target=gdrive.revoke, args=(old,), daemon=True).start()
+        if self.sync is not None and result["email"] != previous_email:
+            self.sync.reset_progress()
+        message = "تم تسجيل الدخول ✓"
+        if not secure:
+            message += "\nمخزن كلمات السر مش متاح، فالدخول اتحفظ محليًا."
+        self._say(message)
+        self._refresh_sync_ui()
+        self.on_change()
+        if self.sync is not None:
+            self.sync.sync_now("setup")
+
+    def _google_sign_out(self):
+        answer = QMessageBox.question(
+            self, "تسجيل الخروج",
+            "هتوقف المزامنة مع جوجل على الجهاز ده. رسايلك هتفضل موجودة هنا وفي الدرايف.\nتكمل؟",
+        )
+        if answer != QMessageBox.StandardButton.Yes:
+            return
+        token = gdrive.clear_refresh_token(self.store)
+        threading.Thread(target=gdrive.revoke, args=(token,), daemon=True).start()
+        self.store.set_setting("sync_google_email", None)
+        if self.sync is not None:
+            self.sync.reset_progress()
+        self._say("تم تسجيل الخروج")
+        self._refresh_sync_ui()
+        self.on_change()
 
     def _say(self, text, ok=True):
         self.status_label.setStyleSheet("color: %s;" % ("#34D399" if ok else "#F87171"))
@@ -842,7 +1189,10 @@ class SettingsDialog(QDialog):
         if not info["can_push"]:
             self._say("التوكن للقراءة بس، محتاج صلاحية Contents: Read and write.", ok=False)
             return
+        if (self.store.get_setting("sync_repo") or "") != repo and self.sync is not None:
+            self.sync.reset_progress()
         self.store.set_setting("sync_repo", repo)
+        self.store.set_setting("sync_provider", "github")
         message = f"تم الاتصال بـ {info['name']} ✓"
         if self.token_edit.text().strip():
             if not save_token(self.store, token):
@@ -861,6 +1211,7 @@ class SettingsDialog(QDialog):
         self.update_btn.setEnabled(False)
         self.update_label.setStyleSheet("")
         self.update_label.setText("جاري التحقق...")
+        self.update_label.show()
         updates.check_finished.connect(self._on_update_checked)
         updates.check(manual=True)
 
@@ -884,10 +1235,16 @@ class SettingsDialog(QDialog):
 
     def _sync_now(self):
         if self.sync is None or not self.sync.configured():
-            self._say("اضبط المستودع والتوكن الأول", ok=False)
+            self._say("سجّل دخول بجوجل أو اضبط جيت هب الأول", ok=False)
             return
         self.sync.sync_now("manual")
         self._say("بدأت المزامنة، تابع الحالة في أسفل القائمة الجانبية.")
+
+    def _set_animations(self, enabled):
+        self.store.set_setting("ui_animations", "1" if enabled else "0")
+        parent = self.parent()
+        if hasattr(parent, "set_animations_enabled"):
+            parent.set_animations_enabled(enabled)
 
     def _set_toggle(self):
         dialog = KeybindCaptureDialog(self, listener=self.parent().listener)
@@ -1017,8 +1374,15 @@ class MainWindow(QMainWindow):
         msg = next((m for m in self.store.list_all_messages() if m["id"] == mid), None)
         if msg and msg["flagged"]:
             self.store.set_flagged(mid, 0)
-            self._refresh_messages()
-        self.paste_message_by_id(mid)
+        card = next((c for c in self._card_widgets() if c.message_id == mid), None)
+        if card is not None and self.animations_enabled and self.isVisible():
+            # الكارت ينوّر أخضر لحظة قبل ما الشباك يستخبى ويلصق
+            card.flash_success(card._ripple_center)
+            QTimer.singleShot(230, lambda: self.paste_message_by_id(mid))
+        else:
+            self.paste_message_by_id(mid)
+        if msg and msg["flagged"]:
+            QTimer.singleShot(600, self._refresh_messages)
 
     def _resolve_keybind_conflict(self, keybind, exclude_message_id=None, exclude_setting_key=None):
         if not keybind:
@@ -1047,15 +1411,11 @@ class MainWindow(QMainWindow):
         msg = next((m for m in all_msgs if m["id"] == mid), None)
         if not msg:
             return
-        content = self.store.get_message_image(mid) if msg["has_image"] else msg["content"]
-        self._do_paste_hidden(content)
+        self._do_paste_hidden(msg["content"])
 
     def _do_paste(self, content):
         try:
-            if isinstance(content, bytes):
-                inputsim.paste_image(content)
-            else:
-                inputsim.paste_text(content)
+            inputsim.paste_text(content)
         except Exception as e:
             show_error_dialog(self, "Paste failed", str(e))
 
@@ -1090,31 +1450,31 @@ class MainWindow(QMainWindow):
     def _update_sync_footer(self):
         state = self.sync.state
         message = self.sync.message
-        repo = (self.store.get_setting("sync_repo") or "").strip()
-        github_username = repo.split("/", 1)[0] if "/" in repo else repo
         configured = self.sync.configured()
-        self.sync_avatar_label.setText(github_username[:1].upper() if configured and github_username else "ع")
+        account = self.sync.account_name() if configured else ""
         if not configured:
-            title, detail, tone = "حساب محلي", "البيانات محفوظة على هذا الجهاز — اضغط ⟳ لتفعيل المزامنة", "off"
+            title, detail, tone = "حساب محلي", "المزامنة مش مفعّلة — اضغط ⟳ لتفعيلها", "off"
         elif state == "syncing":
-            title, detail, tone = github_username, "جاري المزامنة...", "syncing"
+            title, detail, tone = account, "جاري المزامنة...", "syncing"
         elif state == "error":
-            title, detail, tone = github_username, "فشلت المزامنة", "error"
+            title, detail, tone = account, "فشلت المزامنة", "error"
         elif state == "offline":
-            title, detail, tone = github_username, "غير متصل حاليًا", "syncing"
+            title, detail, tone = account, "غير متصل حاليًا", "syncing"
         elif state == "ok" and message:
-            title, detail, tone = github_username, message, "ok"
+            title, detail, tone = account, message, "ok"
         else:
             last = self.sync.last_sync_ms()
             detail = f"آخر مزامنة: {relative_time_ar(last)}" if last else "جاهزة للمزامنة"
-            title, tone = github_username, "ok"
+            title, tone = account, "ok"
         self.sync_title_label.setText(title)
+        self.sync_title_label.setToolTip(self.sync.account_detail() if configured else title)
         self.sync_detail_label.setText(detail)
         self.sync_detail_label.setToolTip(message if message != detail else "")
         self.sync_detail_label.setProperty("state", tone)
         self.sync_detail_label.style().unpolish(self.sync_detail_label)
         self.sync_detail_label.style().polish(self.sync_detail_label)
-        self.sync_button.setEnabled(state != "syncing")
+        self.sync_dot.set_state(state if configured else "off")
+        self.sync_button.set_spinning(state == "syncing")
 
     def _on_remote_data(self):
         if self._drag is not None:
@@ -1128,9 +1488,11 @@ class MainWindow(QMainWindow):
     def __init__(self, store, listener):
         super().__init__()
         load_app_fonts()
+        self._window_themer = effects.install_window_themer(QApplication.instance())
         self.store = store
         self.listener = listener
         self.refresh_bindings_cb = lambda: None
+        self.animations_enabled = store.get_setting("ui_animations") != "0"
         self.current_group_id = None
         self._message_rows = []
         self._message_rows_group_id = None
@@ -1165,8 +1527,9 @@ class MainWindow(QMainWindow):
         self.setStyleSheet(STYLE)
         self.setWindowIcon(load_app_icon())
 
-        central = QWidget()
+        central = effects.NetworkBackground()
         central.setLayoutDirection(Qt.LayoutDirection.RightToLeft)
+        self.background = central
         root = QHBoxLayout(central)
         root.setContentsMargins(0, 0, 0, 0)
         root.setSpacing(0)
@@ -1175,39 +1538,23 @@ class MainWindow(QMainWindow):
         sidebar.setObjectName("sidebar")
         sidebar.setFixedWidth(270)
         sidebar_layout = QVBoxLayout(sidebar)
-        sidebar_layout.setContentsMargins(12, 0, 12, 12)
+        sidebar_layout.setContentsMargins(14, 0, 14, 14)
         sidebar_layout.setSpacing(12)
 
         sidebar_header = QFrame()
         sidebar_header.setObjectName("sidebarHeader")
         brand_layout = QHBoxLayout(sidebar_header)
-        brand_layout.setContentsMargins(0, 14, 0, 14)
+        brand_layout.setContentsMargins(0, 16, 0, 16)
         brand_layout.setSpacing(10)
-
-        brand_icon = QLabel()
-        brand_icon.setObjectName("brandLogo")
-        brand_icon.setPixmap(load_brand_pixmap(48))
-        brand_icon.setFixedSize(48, 48)
-        brand_icon.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        brand_layout.addWidget(brand_icon)
-
-        brand_text = QVBoxLayout()
-        brand_text.setContentsMargins(0, 0, 0, 0)
-        brand_text.setSpacing(1)
-        brand_title_row = QHBoxLayout()
-        brand_title_row.setSpacing(6)
-        brand = QLabel("ebo clipboard")
+        self.logo = effects.LogoWidget(load_brand_pixmap(112), 54)
+        brand_layout.addWidget(self.logo)
+        brand = QLabel('ebo <span style="color:#38BDF8;">clipboard</span>')
         brand.setObjectName("appTitle")
-        pro_badge = QLabel("PRO")
-        pro_badge.setObjectName("proBadge")
-        brand_title_row.addWidget(brand)
-        brand_title_row.addWidget(pro_badge)
-        brand_title_row.addStretch(1)
-        brand_text.addLayout(brand_title_row)
-        brand_layout.addLayout(brand_text, 1)
+        brand.setTextFormat(Qt.TextFormat.RichText)
+        brand_layout.addWidget(brand, 1)
         sidebar_layout.addWidget(sidebar_header)
 
-        groups_heading = QLabel("المجموعات (اسحب للترتيب)")
+        groups_heading = QLabel("المجموعات")
         groups_heading.setObjectName("sectionheading")
         groups_heading.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
         sidebar_layout.addWidget(groups_heading)
@@ -1216,7 +1563,7 @@ class MainWindow(QMainWindow):
         self.group_list.setVerticalScrollMode(QAbstractItemView.ScrollMode.ScrollPerPixel)
         self.group_list.verticalScrollBar().setSingleStep(36)
         self.group_list.setObjectName("groupList")
-        self.group_list.setIconSize(QSize(18, 18))
+        self.group_list.setIconSize(QSize(12, 12))
         self.group_list.setLayoutDirection(Qt.LayoutDirection.LeftToRight)
         self.group_list.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         self.group_list.setStyleSheet("QListWidget { direction: rtl; } QScrollBar:vertical { subcontrol-position: top right; }")
@@ -1227,70 +1574,43 @@ class MainWindow(QMainWindow):
         self.group_list.customContextMenuRequested.connect(self._group_context_menu)
         sidebar_layout.addWidget(self.group_list, 1)
 
-        self.add_group_button = QPushButton()
+        self.add_group_button = QPushButton("  مجموعة جديدة")
+        self.add_group_button.setIcon(make_icon("plus", "#7DD3FC", 16))
         self.add_group_button.setObjectName("addGroupButton")
-        self.add_group_button.setFixedHeight(46)
+        self.add_group_button.setFixedHeight(44)
         self.add_group_button.setCursor(Qt.CursorShape.PointingHandCursor)
-        add_group_layout = QHBoxLayout(self.add_group_button)
-        add_group_layout.setContentsMargins(0, 0, 0, 0)
-        add_group_layout.setSpacing(8)
-        add_group_plus = QLabel()
-        add_group_plus.setObjectName("addGroupPlus")
-        add_group_plus.setPixmap(svg_pixmap("plus", "#7DD3FC", 18))
-        add_group_text = QLabel("مجموعة جديدة")
-        add_group_text.setObjectName("addGroupText")
-        for label in (add_group_plus, add_group_text):
-            label.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
-        add_group_layout.addStretch(1)
-        add_group_layout.addWidget(add_group_plus)
-        add_group_layout.addWidget(add_group_text)
-        add_group_layout.addStretch(1)
         self.add_group_button.clicked.connect(self._add_group)
         sidebar_layout.addWidget(self.add_group_button)
 
         sidebar_footer = QFrame()
         sidebar_footer.setObjectName("sidebarFooter")
         footer_layout = QHBoxLayout(sidebar_footer)
-        footer_layout.setContentsMargins(10, 9, 8, 9)
-        footer_layout.setSpacing(9)
-        avatar = QFrame()
-        avatar.setObjectName("localAvatar")
-        avatar.setFixedSize(36, 36)
-        avatar_layout = QVBoxLayout(avatar)
-        avatar_layout.setContentsMargins(0, 0, 0, 0)
-        avatar_text = QLabel("ع")
-        avatar_text.setObjectName("localAvatarText")
-        avatar_text.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        avatar_layout.addWidget(avatar_text)
-        footer_layout.addWidget(avatar)
-        self.sync_avatar_label = avatar_text
+        footer_layout.setContentsMargins(8, 8, 8, 8)
+        footer_layout.setSpacing(6)
+        self.sync_dot = effects.PulseDot()
+        footer_layout.addWidget(self.sync_dot)
 
         local_status_layout = QVBoxLayout()
         local_status_layout.setContentsMargins(0, 0, 0, 0)
-        local_status_layout.setSpacing(1)
+        local_status_layout.setSpacing(0)
         self.sync_title_label = QLabel("حساب محلي")
         self.sync_title_label.setObjectName("localStatus")
-        self.sync_title_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.sync_title_label.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
         self.sync_title_label.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
         self.sync_detail_label = QLabel("البيانات محفوظة على هذا الجهاز")
         self.sync_detail_label.setObjectName("localStatusDetail")
-        self.sync_detail_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.sync_detail_label.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
         self.sync_detail_label.setWordWrap(False)
         self.sync_detail_label.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
         local_status_layout.addWidget(self.sync_title_label)
         local_status_layout.addWidget(self.sync_detail_label)
         footer_layout.addLayout(local_status_layout, 1)
 
-        self.sync_button = IconButton("refresh", "#8D99AE", "#38BDF8", size=17)
-        self.sync_button.setObjectName("sidebarSettings")
-        self.sync_button.setFixedSize(34, 34)
+        self.sync_button = effects.SpinIconButton(svg_pixmap("refresh", "#E6EAF2", 17), mode="spin")
         self.sync_button.setToolTip("مزامنة الآن")
         self.sync_button.clicked.connect(self._sync_clicked)
         footer_layout.addWidget(self.sync_button)
-
-        settings_button = QPushButton("⚙")
-        settings_button.setObjectName("sidebarSettings")
-        settings_button.setFixedSize(34, 34)
+        settings_button = effects.SpinIconButton(svg_pixmap("settings", "#E6EAF2", 17), mode="hover")
         settings_button.setToolTip("الإعدادات")
         settings_button.clicked.connect(self._open_settings)
         footer_layout.addWidget(settings_button)
@@ -1317,44 +1637,30 @@ class MainWindow(QMainWindow):
         title_row.addWidget(self.message_count_label)
         title_row.addStretch(1)
         page_heading.addLayout(title_row)
-        self.messages_subtitle = QLabel("يمكنك سحب الرسائل لترتيبها أو نقلها لمجموعة أخرى")
+        self.messages_subtitle = QLabel("")
         self.messages_subtitle.setObjectName("pageSubtitle")
         self.messages_subtitle.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
+        self.messages_subtitle.setVisible(False)
         subtitle_row = QHBoxLayout()
         subtitle_row.addWidget(self.messages_subtitle)
         subtitle_row.addStretch(1)
         page_heading.addLayout(subtitle_row)
-        header.addLayout(page_heading, 2)
+        header.addLayout(page_heading, 0)
+        header.addSpacing(18)
 
-        self.search_input = SearchBox("ابحث في الرسائل...")
-        self.search_input.setFixedHeight(44)
-        self.search_input.setMinimumWidth(200)
-        self.search_input.setMaximumWidth(300)
-        self.search_input.setToolTip("Ctrl + F")
+        self.search_input = SearchBox("ابحث في رسايلك...   Ctrl+F")
+        self.search_input.setFixedHeight(46)
+        self.search_input.setMinimumWidth(220)
         self.search_input.textChanged.connect(self._on_search_changed)
         header.addWidget(self.search_input, 1)
+        header.addSpacing(18)
 
-        backup_menu = QMenu(self)
-        export_action = backup_menu.addAction("تصدير نسخة احتياطية (.zdb)")
-        export_action.triggered.connect(self._export_messages)
-        import_action = backup_menu.addAction("استيراد نسخة احتياطية (.zdb)")
-        import_action.triggered.connect(self._import_messages)
-        ditto_action = backup_menu.addAction("استيراد من Ditto")
-        ditto_action.triggered.connect(self._import_ditto)
-        backup_button = QPushButton("  نسخة احتياطية")
-        self.backup_button = backup_button
-        backup_button.setToolTip("نسخة احتياطية")
-        backup_button.setObjectName("backupButton")
-        backup_button.setIcon(make_icon("database", "#A9B4C8", 18))
-        backup_button.setIconSize(QSize(18, 18))
-        backup_button.setFixedHeight(44)
-        backup_button.setMenu(backup_menu)
-        header.addWidget(backup_button)
         add_message_button = QPushButton("  إضافة رسالة")
         add_message_button.setObjectName("addMessage")
-        add_message_button.setIcon(make_icon("plus", "#06202F", 18))
+        add_message_button.setIcon(make_icon("plus", "#FFFFFF", 18))
         add_message_button.setIconSize(QSize(18, 18))
-        add_message_button.setFixedHeight(44)
+        add_message_button.setFixedHeight(46)
+        add_message_button.setCursor(Qt.CursorShape.PointingHandCursor)
         add_message_button.clicked.connect(self._add_message)
         header.addWidget(add_message_button)
         main_layout.addLayout(header)
@@ -1378,7 +1684,8 @@ class MainWindow(QMainWindow):
         empty_description.setObjectName("emptyDescription")
         empty_description.setAlignment(Qt.AlignmentFlag.AlignCenter)
         empty_layout.addWidget(empty_description)
-        empty_add_button = QPushButton("＋  إضافة رسالة")
+        empty_add_button = QPushButton("  إضافة رسالة")
+        empty_add_button.setIcon(make_icon("plus", "#FFFFFF", 16))
         empty_add_button.setObjectName("addMessage")
         empty_add_button.clicked.connect(self._add_message)
         empty_layout.addWidget(empty_add_button, 0, Qt.AlignmentFlag.AlignHCenter)
@@ -1396,6 +1703,7 @@ class MainWindow(QMainWindow):
         self.msg_list.setGridSize(QSize(380, 250))
         self.msg_list.setSpacing(0)
         self.msg_list.setFrameShape(QFrame.Shape.NoFrame)
+        self.msg_list.viewport().setAutoFillBackground(False)
         self.msg_list.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
         self.msg_list.verticalScrollBar().valueChanged.connect(self._on_list_scrolled)
         self.msg_list.itemClicked.connect(self._message_clicked)
@@ -1406,6 +1714,8 @@ class MainWindow(QMainWindow):
         root.addWidget(sidebar)
         root.addWidget(main_panel, 1)
         self.setCentralWidget(central)
+        self.group_list.viewport().setAutoFillBackground(False)
+        self.set_animations_enabled(self.animations_enabled)
 
         search_action = QAction(self)
         search_action.setShortcut(QKeySequence("Ctrl+F"))
@@ -1562,7 +1872,7 @@ class MainWindow(QMainWindow):
         self.group_list.clear()
         selected_row = -1
         for row, group in enumerate(groups):
-            item = QListWidgetItem(make_group_icon(), group["name"])
+            item = QListWidgetItem(effects.dot_icon(effects.group_color(group["id"]), 12), group["name"])
             item.setData(Qt.ItemDataRole.UserRole, group["id"])
             item.setData(Qt.ItemDataRole.UserRole + 1, group["name"])
             item.setTextAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
@@ -1574,6 +1884,8 @@ class MainWindow(QMainWindow):
         else:
             self.group_list.setCurrentRow(-1)
         self.group_list.blockSignals(False)
+        self.group_list.move_indicator(False)
+        QTimer.singleShot(0, lambda: self.group_list.move_indicator(False))
 
     def _apply_search(self):
         self._refresh_messages(reload=False)
@@ -1585,7 +1897,10 @@ class MainWindow(QMainWindow):
         # الاسكرول، بدل ما clear() يرجّع القايمة لفوق خالص.
         view_key = (self.current_group_id, query)
         bar = self.msg_list.verticalScrollBar()
-        keep_scroll = bar.value() if view_key == getattr(self, "_messages_view_key", None) else None
+        previous_key = getattr(self, "_messages_view_key", None)
+        keep_scroll = bar.value() if view_key == previous_key else None
+        # الكروت بتظهر ورا بعض لما تغيّر المجموعة (مش مع كل حرف في البحث)
+        animate_in = previous_key is not None and previous_key[0] != view_key[0] and not query
         self._messages_view_key = view_key
         self.msg_list.stop_wheel_animation()
         self.msg_list.clear()
@@ -1622,7 +1937,6 @@ class MainWindow(QMainWindow):
             item.setData(Qt.ItemDataRole.UserRole + 1, message["name"])
             item.setData(Qt.ItemDataRole.UserRole + 2, message["keybind"] or "")
             item.setData(Qt.ItemDataRole.UserRole + 3, message["flagged"])
-            item.setData(Qt.ItemDataRole.UserRole + 4, message["has_image"])
             item.setSizeHint(QSize(380, 250))
             self.msg_list.addItem(item)
             card = MessageCard(
@@ -1630,7 +1944,9 @@ class MainWindow(QMainWindow):
                 group_names.get(message["group_id"], "رسائل") if query else "",
                 self.msg_list,
                 draggable=can_reorder,
+                color=effects.group_color(message["group_id"]),
             )
+            card.animations_enabled = self.animations_enabled
             card.copy_requested.connect(self._copy_message_by_id)
             card.edit_requested.connect(self._edit_message_by_id)
             card.delete_requested.connect(self._delete_message_by_id)
@@ -1668,8 +1984,49 @@ class MainWindow(QMainWindow):
             self.msg_list.doItemsLayout()
             if keep_scroll is not None:
                 bar.setValue(keep_scroll)
+            if animate_in:
+                self._animate_cards_in()
 
         QTimer.singleShot(0, relayout)
+
+    def _animate_cards_in(self):
+        if not self.animations_enabled:
+            return
+        viewport = self.msg_list.viewport().rect()
+        index = 0
+        for card in self._card_widgets():
+            if not viewport.intersects(card.geometry()) or card.graphicsEffect() is not None:
+                continue
+            opacity = QGraphicsOpacityEffect(card)
+            opacity.setOpacity(0.0)
+            card.setGraphicsEffect(opacity)
+            target = QPoint(card.pos())
+            card.move(target + QPoint(0, 26))
+            fade = QPropertyAnimation(opacity, b"opacity")
+            fade.setDuration(380)
+            fade.setStartValue(0.0)
+            fade.setEndValue(1.0)
+            slide = QPropertyAnimation(card, b"pos")
+            slide.setDuration(420)
+            slide.setStartValue(card.pos())
+            slide.setEndValue(target)
+            slide.setEasingCurve(QEasingCurve.Type.OutCubic)
+            both = QParallelAnimationGroup()
+            both.addAnimation(fade)
+            both.addAnimation(slide)
+            sequence = QSequentialAnimationGroup(card)
+            sequence.addPause(min(index, 14) * 45)
+            sequence.addAnimation(both)
+
+            def done(c=card, effect=opacity):
+                if c.graphicsEffect() is effect:
+                    c.setGraphicsEffect(None)
+                if c.underMouse():
+                    c.apply_glow(1.0)
+
+            sequence.finished.connect(done)
+            sequence.start(QAbstractAnimation.DeletionPolicy.DeleteWhenStopped)
+            index += 1
 
     def _apply_grid_size(self):
         available = max(self.msg_list.width() - 14, CARD_MIN_WIDTH + 20)
@@ -1779,14 +2136,7 @@ class MainWindow(QMainWindow):
             "index": order.index(message_id),
         }
         card.raise_()
-        card.setProperty("dragging", True)
-        card.style().unpolish(card)
-        card.style().polish(card)
-        shadow = QGraphicsDropShadowEffect(card)
-        shadow.setBlurRadius(28)
-        shadow.setOffset(0, 8)
-        shadow.setColor(QColor(0, 0, 0, 170))
-        card.setGraphicsEffect(shadow)
+        card.set_dragging(True)
         self._drag_timer.start()
 
     def _drag_moved(self, message_id, global_pos):
@@ -1869,10 +2219,7 @@ class MainWindow(QMainWindow):
         self._drag_timer.stop()
         self._drag = None
         card = drag["cards"][message_id]
-        card.setGraphicsEffect(None)
-        card.setProperty("dragging", False)
-        card.style().unpolish(card)
-        card.style().polish(card)
+        card.set_dragging(False)
 
         group_viewport = self.group_list.viewport()
         group_point = group_viewport.mapFromGlobal(global_pos)
@@ -1908,13 +2255,11 @@ class MainWindow(QMainWindow):
 
         dialog = MessageEditorDialog(self)
         if dialog.exec() == QDialog.DialogCode.Accepted:
-            name, content, keybind, image = dialog.values()
+            name, content, keybind = dialog.values()
             if not name:
                 return
             self._resolve_keybind_conflict(keybind)
-            message_id = self.store.add_message(
-                target_group_id, name, content, image=image
-            )
+            message_id = self.store.add_message(target_group_id, name, content)
             if keybind:
                 self.store.set_keybind(message_id, keybind)
             self._refresh_groups()
@@ -1931,24 +2276,15 @@ class MainWindow(QMainWindow):
         )
         if not message:
             return
-        image = self.store.get_message_image(message_id)
-        dialog = MessageEditorDialog(
-            self,
-            message["name"],
-            message["content"],
-            message["keybind"],
-            image,
-        )
+        dialog = MessageEditorDialog(self, message["name"], message["content"], message["keybind"])
         if dialog.exec() == QDialog.DialogCode.Accepted:
-            name, content, keybind, image = dialog.values()
+            name, content, keybind = dialog.values()
             if not name:
                 return
             self._resolve_keybind_conflict(
                 keybind, exclude_message_id=message_id
             )
-            self.store.update_message(
-                message_id, name=name, content=content, image=image
-            )
+            self.store.update_message(message_id, name=name, content=content)
             self.store.set_keybind(message_id, keybind)
             self._refresh_groups()
             self._refresh_messages_animated()
@@ -1959,10 +2295,34 @@ class MainWindow(QMainWindow):
             self, "حذف الرسالة", "هل تريد حذف هذه الرسالة؟"
         ) != QMessageBox.StandardButton.Yes:
             return
-        self.store.delete_message(message_id)
-        self._refresh_groups()
-        self._refresh_messages_animated()
-        self.refresh_bindings_cb()
+        card = next((c for c in self._card_widgets() if c.message_id == message_id), None)
+
+        def finish():
+            self.store.delete_message(message_id)
+            self._refresh_groups()
+            self._refresh_messages_animated()
+            self.refresh_bindings_cb()
+
+        if card is None or not self.animations_enabled:
+            finish()
+            return
+        card.apply_glow(0)
+        opacity = QGraphicsOpacityEffect(card)
+        card.setGraphicsEffect(opacity)
+        fade = QPropertyAnimation(opacity, b"opacity")
+        fade.setDuration(260)
+        fade.setStartValue(1.0)
+        fade.setEndValue(0.0)
+        drop = QPropertyAnimation(card, b"pos")
+        drop.setDuration(260)
+        drop.setStartValue(card.pos())
+        drop.setEndValue(card.pos() + QPoint(0, 18))
+        drop.setEasingCurve(QEasingCurve.Type.InCubic)
+        group = QParallelAnimationGroup(self)
+        group.addAnimation(fade)
+        group.addAnimation(drop)
+        group.finished.connect(finish)
+        group.start(QAbstractAnimation.DeletionPolicy.DeleteWhenStopped)
 
     def _toggle_star(self, message_id, starred):
         self.store.set_starred(message_id, starred)
@@ -1992,14 +2352,8 @@ class MainWindow(QMainWindow):
             self._refresh_messages()
         self.paste_message_by_id(message_id)
 
-    def _apply_responsive_header(self):
-        compact = self.width() < COMPACT_HEADER_WIDTH
-        self.backup_button.setText("" if compact else "  نسخة احتياطية")
-        self.backup_button.setFixedWidth(46 if compact else 190)
-
     def resizeEvent(self, event):
         super().resizeEvent(event)
-        self._apply_responsive_header()
         if not self.isMaximized() and not self.isFullScreen():
             self._window_size_save_timer.start()
         QTimer.singleShot(0, self._apply_grid_size)
@@ -2007,6 +2361,14 @@ class MainWindow(QMainWindow):
     def _save_window_size(self):
         if not self.isMaximized() and not self.isFullScreen():
             self._window_settings.setValue("window/size", self.size())
+
+    def set_animations_enabled(self, enabled):
+        self.animations_enabled = enabled
+        self.background.set_animated(enabled)
+        self.group_list.animations_enabled = enabled
+        self.sync_dot.set_animated(enabled)
+        for card in self._card_widgets():
+            card.animations_enabled = enabled
 
     def showEvent(self, event):
         super().showEvent(event)

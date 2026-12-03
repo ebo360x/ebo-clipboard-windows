@@ -9,8 +9,8 @@ import tempfile
 
 from PyInstaller.archive.readers import CArchiveReader, ZlibArchiveReader
 
-REQUIRED = ("keyring", "keyring.backends.Windows", "sync", "db", "ui", "hotkeys", "version", "updater", "ditto_import", "truststore", "PyQt6")
-REQUIRED_DATA = ("icon.png",)
+REQUIRED = ("keyring", "keyring.backends.Windows", "sync", "db", "ui", "hotkeys", "version", "updater", "ditto_import", "truststore", "PyQt6", "effects", "gdrive")
+REQUIRED_DATA = ("icon.png", "google_client.json")
 
 
 def main(exe_path, expected_version=None):

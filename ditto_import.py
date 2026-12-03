@@ -6,7 +6,6 @@
 import gzip
 import os
 import sqlite3
-import struct
 import tempfile
 
 SQLITE_MAGIC = b"SQLite format 3\x00"
@@ -88,34 +87,6 @@ def _decode_ansi(blob):
     return ""
 
 
-def _dib_to_png(blob):
-    """CF_DIB مفيهوش هيدر ملف BMP، فبنضيفه ونحوّل لـ PNG زي باقي صور البرنامج."""
-    data = bytes(blob)
-    if len(data) < 40:
-        return None
-    header_size, = struct.unpack_from("<I", data, 0)
-    bit_count, = struct.unpack_from("<H", data, 14)
-    compression, = struct.unpack_from("<I", data, 16)
-    colors_used, = struct.unpack_from("<I", data, 32)
-    palette = colors_used or (1 << bit_count if bit_count <= 8 else 0)
-    if compression == 3 and header_size == 40:  # BI_BITFIELDS
-        palette = 3
-    offset = 14 + header_size + palette * 4
-    bmp = b"BM" + struct.pack("<IHHI", 14 + len(data), 0, 0, offset) + data
-    try:
-        from PyQt6.QtCore import QBuffer, QIODevice
-        from PyQt6.QtGui import QImage
-    except ImportError:
-        return None
-    image = QImage.fromData(bmp, "BMP")
-    if image.isNull():
-        return None
-    buffer = QBuffer()
-    if not buffer.open(QIODevice.OpenModeFlag.WriteOnly) or not image.save(buffer, "PNG"):
-        return None
-    return bytes(buffer.data())
-
-
 def _clip_name(quick_paste, text):
     if quick_paste and quick_paste.strip():
         return quick_paste.strip()
@@ -147,7 +118,7 @@ def _open_database(path):
 
 
 def read_ditto_backup(path):
-    """بيرجع قائمة مجموعات: [{"name": ..., "messages": [{"name", "content", "keybind", "image"}]}]."""
+    """بيرجع قائمة مجموعات: [{"name": ..., "messages": [{"name", "content", "keybind"}]}]."""
     db_path, temp_path = _open_database(path)
     try:
         conn = sqlite3.connect(f"file:{db_path}?mode=ro", uri=True)
@@ -186,17 +157,16 @@ def _read_clips(conn):
             text = _decode_ansi(clip_formats["CF_TEXT"])
         else:
             text = m_text or ""
-        image = _dib_to_png(clip_formats["CF_DIB"]) if "CF_DIB" in clip_formats else None
-        if not text.strip() and image is None:
+        # الصور مش مدعومة: الرسايل اللي ملهاش نص بتتجاهل
+        if not text.strip():
             continue
         # اختصارات Ditto غير العامة بتشتغل بس وهو مفتوح، فمش بننقلها كاختصارات عامة
         keybind = ditto_hotkey_to_combo(shortcut) if is_global else None
         key = parent_id if parent_id in group_names else None
         groups.setdefault(key, []).append({
-            "name": _clip_name(quick_paste, text if text.strip() else ""),
+            "name": _clip_name(quick_paste, text),
             "content": text,
             "keybind": keybind,
-            "image": image,
         })
 
     result = []

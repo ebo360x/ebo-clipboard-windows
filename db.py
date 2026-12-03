@@ -1,8 +1,6 @@
 import sqlite3
 import os
 import json
-import base64
-import hashlib
 import time
 import uuid
 
@@ -10,7 +8,6 @@ import ditto_import
 
 DB_PATH = os.path.expanduser("~/.config/ebo-clipboard/data.db")
 SHEETS_CACHE_TTL_SECONDS = 15 * 60
-_UNSET = object()
 
 # إعدادات بتتزامن بين الأجهزة (باقي الإعدادات محلية)
 SYNCED_SETTINGS = ("toggle_window_keybind",)
@@ -23,10 +20,6 @@ def now_ms():
 
 def new_uid():
     return uuid.uuid4().hex
-
-
-def image_digest(data):
-    return hashlib.sha256(data).hexdigest() if data else None
 
 
 def _ensure_column(conn, table, name, definition):
@@ -58,10 +51,6 @@ def _backfill_sync_columns(conn):
             seen_messages[key] = occurrence + 1
             uid = uuid.uuid5(_LEGACY_NAMESPACE, f"m|{group_uid}|{name}|{occurrence}").hex
         conn.execute("UPDATE messages SET uid = ? WHERE id = ?", (uid, message_id))
-    for message_id, image in conn.execute(
-        "SELECT id, image FROM messages WHERE image IS NOT NULL AND image_hash IS NULL"
-    ).fetchall():
-        conn.execute("UPDATE messages SET image_hash = ? WHERE id = ?", (image_digest(bytes(image)), message_id))
 
 
 def get_conn(path=None):
@@ -105,7 +94,7 @@ def get_conn(path=None):
     return conn
 
 
-_MESSAGE_COLUMNS = "id, group_id, name, content, position, keybind, flagged, image IS NOT NULL, starred"
+_MESSAGE_COLUMNS = "id, group_id, name, content, position, keybind, flagged, starred"
 
 
 class Store:
@@ -172,7 +161,7 @@ class Store:
 
     def list_all_messages(self):
         cur = self.conn.execute(
-            "SELECT m.id, m.group_id, m.name, m.content, m.position, m.keybind, m.flagged, m.image IS NOT NULL, m.starred "
+            "SELECT m.id, m.group_id, m.name, m.content, m.position, m.keybind, m.flagged, m.starred "
             "FROM messages m JOIN groups g ON g.id = m.group_id WHERE m.deleted = 0 AND g.deleted = 0"
         )
         return [self._row_to_msg(r) for r in cur.fetchall()]
@@ -180,38 +169,27 @@ class Store:
     def _row_to_msg(self, r):
         return {
             "id": r[0], "group_id": r[1], "name": r[2], "content": r[3], "position": r[4],
-            "keybind": r[5], "flagged": bool(r[6]), "has_image": bool(r[7]), "starred": bool(r[8]),
+            "keybind": r[5], "flagged": bool(r[6]), "starred": bool(r[7]),
         }
 
-    def get_message_image(self, msg_id):
-        cur = self.conn.execute("SELECT image FROM messages WHERE id = ?", (msg_id,))
-        row = cur.fetchone()
-        return row[0] if row else None
-
-    def add_message(self, group_id, name, content, image=None):
+    def add_message(self, group_id, name, content):
         cur = self.conn.execute(
             "SELECT COALESCE(MAX(position), -1) + 1 FROM messages WHERE group_id = ? AND deleted = 0", (group_id,)
         )
         pos = cur.fetchone()[0]
         cur = self.conn.execute(
-            "INSERT INTO messages (group_id, name, content, position, image, uid, updated_at, image_hash) "
-            "VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
-            (group_id, name, content, pos, image, new_uid(), now_ms(), image_digest(image)),
+            "INSERT INTO messages (group_id, name, content, position, uid, updated_at) VALUES (?, ?, ?, ?, ?, ?)",
+            (group_id, name, content, pos, new_uid(), now_ms()),
         )
         self._commit()
         return cur.lastrowid
 
-    def update_message(self, msg_id, name=None, content=None, image=_UNSET):
+    def update_message(self, msg_id, name=None, content=None):
         stamp = now_ms()
         if name is not None:
             self.conn.execute("UPDATE messages SET name = ?, updated_at = ? WHERE id = ?", (name, stamp, msg_id))
         if content is not None:
             self.conn.execute("UPDATE messages SET content = ?, updated_at = ? WHERE id = ?", (content, stamp, msg_id))
-        if image is not _UNSET:
-            self.conn.execute(
-                "UPDATE messages SET image = ?, image_hash = ?, updated_at = ? WHERE id = ?",
-                (image, image_digest(image), stamp, msg_id),
-            )
         self._commit()
 
     def delete_message(self, msg_id):
@@ -282,13 +260,13 @@ class Store:
             groups[uid] = {"name": name, "position": position, "updated_at": updated_at, "deleted": deleted}
         messages = {}
         for row in self.conn.execute(
-            "SELECT m.uid, g.uid, m.name, m.content, m.position, m.keybind, m.starred, m.image_hash, "
+            "SELECT m.uid, g.uid, m.name, m.content, m.position, m.keybind, m.starred, "
             "m.updated_at, m.deleted FROM messages m JOIN groups g ON g.id = m.group_id"
         ):
             messages[row[0]] = {
                 "group": row[1], "name": row[2], "content": row[3], "position": row[4],
-                "keybind": row[5] or None, "starred": row[6], "image": row[7],
-                "updated_at": row[8], "deleted": row[9],
+                "keybind": row[5] or None, "starred": row[6],
+                "updated_at": row[7], "deleted": row[8],
             }
         settings = {}
         for key in SYNCED_SETTINGS:
@@ -298,22 +276,7 @@ class Store:
                 settings[key] = {"value": value, "updated_at": updated}
         return {"version": 1, "groups": groups, "messages": messages, "settings": settings}
 
-    def local_image_hashes(self):
-        return {
-            row[0]
-            for row in self.conn.execute(
-                "SELECT DISTINCT image_hash FROM messages WHERE image_hash IS NOT NULL AND image IS NOT NULL"
-            )
-        }
-
-    def get_image_by_hash(self, digest):
-        row = self.conn.execute(
-            "SELECT image FROM messages WHERE image_hash = ? AND image IS NOT NULL LIMIT 1", (digest,)
-        ).fetchone()
-        return bytes(row[0]) if row else None
-
-    def apply_state(self, state, images=None):
-        images = images or {}
+    def apply_state(self, state):
         c = self.conn
         group_ids = {uid: gid for gid, uid in c.execute("SELECT id, uid FROM groups")}
         for uid, g in state["groups"].items():
@@ -338,31 +301,26 @@ class Store:
             if group_id is None:
                 continue
             current = c.execute(
-                "SELECT group_id, name, content, position, keybind, starred, image_hash, updated_at, deleted "
+                "SELECT group_id, name, content, position, keybind, starred, updated_at, deleted "
                 "FROM messages WHERE uid = ?",
                 (uid,),
             ).fetchone()
             new_values = (
                 group_id, m["name"], m["content"], m["position"], m.get("keybind"),
-                m["starred"], m.get("image"), m["updated_at"], m["deleted"],
+                m["starred"], m["updated_at"], m["deleted"],
             )
             if current is None:
-                image = images.get(m.get("image")) if m.get("image") else None
                 c.execute(
-                    "INSERT INTO messages (group_id, name, content, position, keybind, starred, image_hash, "
-                    "updated_at, deleted, uid, image) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-                    new_values + (uid, image),
-                )
-            elif tuple(current) != new_values:
-                image_changed = current[6] != m.get("image")
-                c.execute(
-                    "UPDATE messages SET group_id = ?, name = ?, content = ?, position = ?, keybind = ?, "
-                    "starred = ?, image_hash = ?, updated_at = ?, deleted = ? WHERE uid = ?",
+                    "INSERT INTO messages (group_id, name, content, position, keybind, starred, "
+                    "updated_at, deleted, uid) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
                     new_values + (uid,),
                 )
-                if image_changed:
-                    image = images.get(m.get("image")) if m.get("image") else None
-                    c.execute("UPDATE messages SET image = ? WHERE uid = ?", (image, uid))
+            elif tuple(current) != new_values:
+                c.execute(
+                    "UPDATE messages SET group_id = ?, name = ?, content = ?, position = ?, keybind = ?, "
+                    "starred = ?, updated_at = ?, deleted = ? WHERE uid = ?",
+                    new_values + (uid,),
+                )
         for key, setting in state["settings"].items():
             if key in SYNCED_SETTINGS:
                 self._write_setting(key, setting.get("value"))
@@ -407,9 +365,6 @@ class Store:
                     "content": m["content"],
                     "keybind": m["keybind"],
                     "starred": m["starred"],
-                    **({
-                        "image": base64.b64encode(self.get_message_image(m["id"])).decode("ascii")
-                    } if m["has_image"] else {}),
                 } for m in msgs]
             })
         with open(path, "w", encoding="utf-8") as f:
@@ -433,10 +388,10 @@ class Store:
         for g in data.get("groups", []):
             gid = self.add_group(g["name"])
             for m in g.get("messages", []):
-                image = m.get("image")
-                if isinstance(image, str):
-                    image = base64.b64decode(image, validate=True)
-                mid = self.add_message(gid, m["name"], m.get("content", ""), image=image or None)
+                # الصور اتشالت من البرنامج: رسالة كانت صورة بس من غير نص بتتجاهل
+                if not (m.get("content") or "").strip():
+                    continue
+                mid = self.add_message(gid, m["name"], m.get("content", ""))
                 # لو الاختصار مستخدم في رسالة تانية بنسيبه فاضي بدل ما الاتنين يتخانقوا
                 if m.get("keybind") and m["keybind"] not in used_keybinds:
                     self.set_keybind(mid, m["keybind"])

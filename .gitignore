@@ -31,3 +31,6 @@ Thumbs.db
 .idea/
 
 google_client.json
+
+# Design prototypes (local only)
+design/
