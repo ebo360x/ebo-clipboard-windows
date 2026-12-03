@@ -1580,8 +1580,15 @@ class MainWindow(QMainWindow):
 
     def _refresh_messages(self, reload=True):
         self._stop_card_animations()
-        self.msg_list.clear()
         query = normalize_digits(self.search_input.text().strip()).casefold()
+        # لو بنعيد رسم نفس المجموعة (بعد سحب أو تعديل أو حذف) نفضل في نفس مكان
+        # الاسكرول، بدل ما clear() يرجّع القايمة لفوق خالص.
+        view_key = (self.current_group_id, query)
+        bar = self.msg_list.verticalScrollBar()
+        keep_scroll = bar.value() if view_key == getattr(self, "_messages_view_key", None) else None
+        self._messages_view_key = view_key
+        self.msg_list.stop_wheel_animation()
+        self.msg_list.clear()
         if query:
             groups = self.store.list_groups()
             group_names = {group["id"]: group["name"] for group in groups}
@@ -1654,7 +1661,15 @@ class MainWindow(QMainWindow):
         self.msg_list.setDragEnabled(False)
         self.msg_list.setDragDropMode(QAbstractItemView.DragDropMode.NoDragDrop)
         self._apply_grid_size()
-        QTimer.singleShot(0, self.msg_list.doItemsLayout)
+        if keep_scroll is not None:
+            bar.setValue(keep_scroll)
+
+        def relayout():
+            self.msg_list.doItemsLayout()
+            if keep_scroll is not None:
+                bar.setValue(keep_scroll)
+
+        QTimer.singleShot(0, relayout)
 
     def _apply_grid_size(self):
         available = max(self.msg_list.width() - 14, CARD_MIN_WIDTH + 20)
