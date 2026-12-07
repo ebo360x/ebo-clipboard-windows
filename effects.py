@@ -19,17 +19,22 @@ from PyQt6.QtGui import (
 from PyQt6.QtWidgets import QGraphicsDropShadowEffect, QMainWindow, QPushButton, QWidget
 
 # ---------------------------------------------------------------- الألوان
-BG = "#03101A"
-ACCENT = "#0EA5E9"
+BG = "#0A1633"          # أعلى الخلفية (وشريط العنوان)
+BG_BOTTOM = "#050913"   # أسفل الخلفية
+ACCENT = "#0046FF"
 ACCENT_2 = "#2563EB"
 TEXT = "#EEF1FA"
 MUTED = "#8A93AD"
 OK = "#34D399"
 WARN = "#FBBF24"
 ERROR = "#F87171"
+# شبكة النقط في الخلفية: أزرق خافت على سما كحلي
+NET_LINE = "#4678FF"
+NET_MOUSE = "#78A0FF"
+NET_DOT = "#78A0FF"
 
 GROUP_COLORS = (
-    "#8B5CF6", "#06B6D4", "#EC4899", "#F59E0B", "#10B981", "#F97316", "#3B82F6", "#E11D48",
+    "#8B5CF6", "#0046FF", "#EC4899", "#F59E0B", "#10B981", "#F97316", "#3B82F6", "#E11D48",
 )
 
 FPS = 30
@@ -152,18 +157,11 @@ class NetworkBackground(QWidget):
 
     def paintEvent(self, event):
         painter = QPainter(self)
-        painter.fillRect(self.rect(), QColor(BG))
+        sky = QLinearGradient(QPointF(0, 0), QPointF(0, self.height()))
+        sky.setColorAt(0, QColor(BG))
+        sky.setColorAt(1, QColor(BG_BOTTOM))
+        painter.fillRect(self.rect(), QBrush(sky))
         width, height = self.width(), self.height()
-
-        # إضاءة خفيفة ثابتة في الأركان علشان الخلفية ما تبقاش مسطحة
-        for cx, cy, radius, color, alpha in (
-            (width * 0.85, height * 0.1, width * 0.55, "#0E7490", 70),
-            (width * 0.1, height * 0.95, width * 0.5, "#1E40AF", 60),
-        ):
-            glow = QRadialGradient(QPointF(cx, cy), radius)
-            glow.setColorAt(0, qcolor(color, alpha))
-            glow.setColorAt(1, qcolor(color, 0))
-            painter.fillRect(self.rect(), QBrush(glow))
 
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
         points = self._points
@@ -172,7 +170,7 @@ class NetworkBackground(QWidget):
         mx, my = mouse.x(), mouse.y()
         link, link2 = self.LINK_DISTANCE, self.LINK_DISTANCE ** 2
         reach, reach2 = self.MOUSE_DISTANCE, self.MOUSE_DISTANCE ** 2
-        accent, accent_2 = QColor(ACCENT), QColor(ACCENT_2)
+        accent, accent_2 = QColor(NET_LINE), QColor(NET_MOUSE)
         pen = QPen()
         pen.setWidthF(1.0)
         for i, (x1, y1, _, _) in enumerate(points):
@@ -180,7 +178,7 @@ class NetworkBackground(QWidget):
                 dx, dy = x1 - x2, y1 - y2
                 d2 = dx * dx + dy * dy
                 if d2 < link2:
-                    accent.setAlphaF(0.32 * (1 - math.sqrt(d2) / link))
+                    accent.setAlphaF(0.30 * (1 - math.sqrt(d2) / link))
                     pen.setColor(accent)
                     painter.setPen(pen)
                     painter.drawLine(QPointF(x1, y1), QPointF(x2, y2))
@@ -188,12 +186,12 @@ class NetworkBackground(QWidget):
                 dx, dy = x1 - mx, y1 - my
                 d2 = dx * dx + dy * dy
                 if d2 < reach2:
-                    accent_2.setAlphaF(0.75 * (1 - math.sqrt(d2) / reach))
+                    accent_2.setAlphaF(0.55 * (1 - math.sqrt(d2) / reach))
                     pen.setColor(accent_2)
                     painter.setPen(pen)
                     painter.drawLine(QPointF(x1, y1), QPointF(mx, my))
         painter.setPen(Qt.PenStyle.NoPen)
-        painter.setBrush(qcolor(ACCENT, 220))
+        painter.setBrush(qcolor(NET_DOT, 150))
         for x, y, _, _ in points:
             painter.drawEllipse(QPointF(x, y), 1.8, 1.8)
         painter.end()
@@ -443,12 +441,12 @@ def apply_window_theme(widget, active=True, caption=BG):
         set_attr(_DWMWA_USE_IMMERSIVE_DARK_MODE, 1)
         set_attr(_DWMWA_CAPTION_COLOR, _colorref(caption))
         set_attr(_DWMWA_TEXT_COLOR, _colorref(TEXT if active else MUTED))
-        set_attr(_DWMWA_BORDER_COLOR, _colorref("#1E3A55" if active else "#14212E"))
+        set_attr(_DWMWA_BORDER_COLOR, _colorref("#2A313C" if active else "#181C23"))
     except Exception:  # noqa: BLE001
         pass
 
 
-DIALOG_BG = "#071726"
+DIALOG_BG = "#0C0F14"
 
 
 class WindowThemer(QObject):
@@ -479,7 +477,7 @@ def gradient_border_pen(rect, phase, width=1.6):
     gradient.setSpread(QLinearGradient.Spread.RepeatSpread)
     gradient.setColorAt(0.0, QColor(ACCENT))
     gradient.setColorAt(0.33, QColor(ACCENT_2))
-    gradient.setColorAt(0.66, QColor("#22D3EE"))
+    gradient.setColorAt(0.66, QColor("#4F7BFF"))
     gradient.setColorAt(1.0, QColor(ACCENT))
     return QPen(QBrush(gradient), width)
 

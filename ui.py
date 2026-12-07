@@ -2,6 +2,8 @@ import time
 import os
 import sys
 import threading
+import math
+import random
 
 from PyQt6.QtWidgets import (
     QWidget, QMainWindow, QListWidget, QListWidgetItem, QLineEdit, QPushButton,
@@ -9,7 +11,7 @@ from PyQt6.QtWidgets import (
     QFileDialog, QMessageBox, QAbstractItemView, QInputDialog,
     QFrame, QApplication, QListView, QToolTip, QSizePolicy, QGraphicsDropShadowEffect,
     QProgressDialog, QGraphicsOpacityEffect, QCheckBox, QScrollArea, QStyle,
-    QStyledItemDelegate, QStyleOptionViewItem
+    QStyledItemDelegate, QStyleOptionViewItem, QGridLayout
 )
 from PyQt6.QtCore import (
     Qt, QTimer, QSize, pyqtSignal, QEvent, QBuffer, QIODevice, QMimeData,
@@ -32,6 +34,7 @@ import inputsim
 import ditto_import
 import effects
 import gdrive
+import group_icons
 
 ICON_PATH = os.path.join(
     getattr(sys, "_MEIPASS", os.path.dirname(os.path.abspath(__file__))),
@@ -68,6 +71,7 @@ ICONS = {
     "settings": '<path d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z"/><circle cx="12" cy="12" r="3"/>',
     "star": '<path d="M11.525 2.295a.53.53 0 0 1 .95 0l2.31 4.679a2.123 2.123 0 0 0 1.595 1.16l5.166.756a.53.53 0 0 1 .294.904l-3.736 3.638a2.123 2.123 0 0 0-.611 1.878l.882 5.14a.53.53 0 0 1-.771.56l-4.618-2.428a2.122 2.122 0 0 0-1.973 0L6.396 21.01a.53.53 0 0 1-.77-.56l.881-5.139a2.122 2.122 0 0 0-.611-1.879L2.16 9.795a.53.53 0 0 1 .294-.906l5.165-.755a2.122 2.122 0 0 0 1.597-1.16z"/>',
     "star_filled": '<path fill="#FBBF24" d="M11.525 2.295a.53.53 0 0 1 .95 0l2.31 4.679a2.123 2.123 0 0 0 1.595 1.16l5.166.756a.53.53 0 0 1 .294.904l-3.736 3.638a2.123 2.123 0 0 0-.611 1.878l.882 5.14a.53.53 0 0 1-.771.56l-4.618-2.428a2.122 2.122 0 0 0-1.973 0L6.396 21.01a.53.53 0 0 1-.77-.56l.881-5.139a2.122 2.122 0 0 0-.611-1.879L2.16 9.795a.53.53 0 0 1 .294-.906l5.165-.755a2.122 2.122 0 0 0 1.597-1.16z"/>',
+    "bolt": '<path d="M4 14a1 1 0 0 1-.78-1.63l9.9-10.2a.5.5 0 0 1 .86.46l-1.92 6.02A1 1 0 0 0 13 10h7a1 1 0 0 1 .78 1.63l-9.9 10.2a.5.5 0 0 1-.86-.46l1.92-6.02A1 1 0 0 0 11 14z"/>',
     "refresh": '<path d="M3 12a9 9 0 0 1 9-9 9.75 9.75 0 0 1 6.74 2.74L21 8"/><path d="M21 3v5h-5"/><path d="M21 12a9 9 0 0 1-9 9 9.75 9.75 0 0 1-6.74-2.74L3 16"/><path d="M8 16H3v5"/>',
 }
 
@@ -188,31 +192,31 @@ def show_error_dialog(parent, title, message):
 
 STYLE = """
 QWidget { background: transparent; color: #EEF1FA; font-family: 'Cairo', 'Noto Sans Arabic', 'Segoe UI', Arial, sans-serif; font-size: 14px; }
-QMainWindow { background: #03101A; }
-QDialog, QMessageBox, QInputDialog, QProgressDialog { background: #071726; }
-QMenu { background: #0B1D2E; border: 1px solid #1B3348; border-radius: 10px; padding: 6px; }
+QMainWindow { background: #050913; }
+QDialog, QMessageBox, QInputDialog, QProgressDialog { background: #0C0F14; }
+QMenu { background: #12161D; border: 1px solid #252B35; border-radius: 10px; padding: 6px; }
 QMenu::item { padding: 7px 18px; border-radius: 7px; }
-QMenu::item:selected { background: qlineargradient(x1:0, y1:0, x2:1, y2:1, stop:0 #0EA5E9, stop:1 #2563EB); color: #FFFFFF; }
-QToolTip { background: #0B1D2E; color: #EEF1FA; border: 1px solid #1B3348; border-radius: 6px; padding: 4px 8px; }
-QPushButton { background: qlineargradient(x1:0, y1:0, x2:1, y2:1, stop:0 #0EA5E9, stop:1 #2563EB); border: none; border-radius: 12px; color: #FFFFFF; font-weight: bold; padding: 8px 16px; }
-QPushButton:hover { background: qlineargradient(x1:0, y1:0, x2:1, y2:1, stop:0 #38BDF8, stop:1 #3B82F6); }
-QPushButton:pressed { background: qlineargradient(x1:0, y1:0, x2:1, y2:1, stop:0 #0284C7, stop:1 #1D4ED8); }
-QPushButton:disabled { background: #1B2A3A; color: #64748B; }
+QMenu::item:selected { background: qlineargradient(x1:0, y1:0, x2:1, y2:1, stop:0 #0046FF, stop:1 #2563EB); color: #FFFFFF; }
+QToolTip { background: #12161D; color: #EEF1FA; border: 1px solid #252B35; border-radius: 6px; padding: 4px 8px; }
+QPushButton { background: qlineargradient(x1:0, y1:0, x2:1, y2:1, stop:0 #0046FF, stop:1 #2563EB); border: none; border-radius: 12px; color: #FFFFFF; font-weight: bold; padding: 8px 16px; }
+QPushButton:hover { background: qlineargradient(x1:0, y1:0, x2:1, y2:1, stop:0 #3B6BFF, stop:1 #3B82F6); }
+QPushButton:pressed { background: qlineargradient(x1:0, y1:0, x2:1, y2:1, stop:0 #0036CC, stop:1 #1D4ED8); }
+QPushButton:disabled { background: #1F242C; color: #64748B; }
 QPushButton#secondary { background: rgba(255, 255, 255, 0.06); border: 1px solid rgba(255, 255, 255, 0.12); color: #D6DCEA; }
-QPushButton#secondary:hover { background: rgba(14, 165, 233, 0.18); border-color: #0EA5E9; color: #FFFFFF; }
+QPushButton#secondary:hover { background: rgba(0, 70, 255, 0.18); border-color: #0046FF; color: #FFFFFF; }
 QPushButton#addMessage { border-radius: 14px; font-size: 14px; min-height: 26px; padding: 8px 22px; }
-QPushButton#addGroupButton { background: transparent; border: 1px dashed rgba(56, 189, 248, 0.45); border-radius: 12px; color: #7DD3FC; min-height: 26px; }
-QPushButton#addGroupButton:hover { background: rgba(14, 165, 233, 0.12); border-color: #38BDF8; }
-QLineEdit, QTextEdit { background: rgba(255, 255, 255, 0.05); border: 1px solid rgba(255, 255, 255, 0.12); border-radius: 10px; padding: 8px 10px; selection-background-color: #0EA5E9; }
-QLineEdit:focus, QTextEdit:focus { border: 1px solid #0EA5E9; }
+QPushButton#addGroupButton { background: transparent; border: 1px dashed rgba(59, 107, 255, 0.45); border-radius: 12px; color: #8FA9FF; min-height: 26px; }
+QPushButton#addGroupButton:hover { background: rgba(0, 70, 255, 0.12); border-color: #3B6BFF; }
+QLineEdit, QTextEdit { background: rgba(255, 255, 255, 0.05); border: 1px solid rgba(255, 255, 255, 0.12); border-radius: 10px; padding: 8px 10px; selection-background-color: #0046FF; }
+QLineEdit:focus, QTextEdit:focus { border: 1px solid #0046FF; }
 QListWidget { background: transparent; border: none; outline: none; }
 QListWidget::item:focus { outline: none; border: none; }
 QListWidget#msgList::item { padding: 5px; margin: 0px; border: none; background: transparent; }
 QListWidget#msgList::item:selected, QListWidget#msgList::item:hover { background: transparent; }
-QListWidget#groupList::item { padding: 11px 34px 11px 14px; border-radius: 14px; margin: 2px 0; color: #B7BED3; font-weight: bold; }
+QListWidget#groupList::item { padding: 11px 42px 11px 14px; border-radius: 14px; margin: 2px 0; color: #B7BED3; font-weight: bold; }
 QListWidget#groupList::item:selected { background: transparent; color: #FFFFFF; }
 QListWidget#groupList::item:hover:!selected { background: rgba(255, 255, 255, 0.05); color: #FFFFFF; }
-QFrame#sidebar { background: rgba(6, 14, 26, 0.62); border-left: 1px solid rgba(255, 255, 255, 0.07); }
+QFrame#sidebar { background: rgba(10, 12, 17, 0.62); border-left: 1px solid rgba(255, 255, 255, 0.07); }
 QFrame#sidebarHeader { background: transparent; border-bottom: 1px solid rgba(255, 255, 255, 0.06); }
 QFrame#sidebarFooter { background: rgba(255, 255, 255, 0.05); border: 1px solid rgba(255, 255, 255, 0.07); border-radius: 14px; }
 QLabel#localStatus { color: #EEF1FA; font-size: 14px; font-weight: bold; }
@@ -222,9 +226,9 @@ QLabel#localStatusDetail[state="syncing"] { color: #FBBF24; }
 QLabel#localStatusDetail[state="error"] { color: #F87171; }
 QLabel#messageTitle { color: #FFFFFF; font-size: 15px; font-weight: bold; }
 QLabel#messageContent { color: #AEB6CC; font-size: 13px; }
-QLabel#kbtag { background: rgba(14, 165, 233, 0.16); border: 1px solid rgba(14, 165, 233, 0.35); border-radius: 7px; color: #7DD3FC; padding: 2px 8px; font-size: 11px; font-weight: bold; }
+QLabel#kbtag { background: rgba(0, 70, 255, 0.16); border: 1px solid rgba(0, 70, 255, 0.35); border-radius: 7px; color: #8FA9FF; padding: 2px 8px; font-size: 11px; font-weight: bold; }
 QLabel#sectionheading { color: #8A93AD; font-size: 12px; font-weight: bold; padding: 4px 2px; }
-QLabel#settingsHeading { color: #7DD3FC; font-size: 13px; font-weight: bold; padding-top: 6px; }
+QLabel#settingsHeading { color: #8FA9FF; font-size: 13px; font-weight: bold; padding-top: 6px; }
 QFrame#settingsCard { background: rgba(255, 255, 255, 0.04); border: 1px solid rgba(255, 255, 255, 0.08); border-radius: 14px; }
 QLabel#appTitle { font-size: 19px; font-weight: 800; }
 QLabel#pageTitle { color: #FFFFFF; font-size: 26px; font-weight: bold; }
@@ -235,21 +239,24 @@ QLabel#emptyTitle { color: #EEF1FA; font-size: 18px; font-weight: bold; }
 QLabel#emptyDescription { color: #8A93AD; font-size: 12px; }
 QScrollBar:vertical { background: transparent; width: 10px; border: none; margin: 0px; padding: 0px; border-radius: 5px; }
 QScrollBar::handle:vertical { background: rgba(255, 255, 255, 0.12); min-height: 44px; border: none; border-radius: 5px; }
-QScrollBar::handle:vertical:hover { background: #0EA5E9; }
+QScrollBar::handle:vertical:hover { background: #0046FF; }
 QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical,
 QScrollBar::up-arrow:vertical, QScrollBar::down-arrow:vertical,
 QScrollBar::add-page:vertical, QScrollBar::sub-page:vertical { background: none; border: none; height: 0px; }
 QFrame#searchBox QLineEdit { background: transparent; border: none; padding: 8px 4px; font-size: 14px; }
 QPushButton#cardAction, QPushButton#deleteAction, QPushButton#starButton { background: rgba(255, 255, 255, 0.06); border: 1px solid rgba(255, 255, 255, 0.1); border-radius: 9px; padding: 0px; color: #C9D1E4; font-size: 15px; font-weight: normal; }
-QPushButton#cardAction:hover, QPushButton#starButton:hover { background: qlineargradient(x1:0, y1:0, x2:1, y2:1, stop:0 #0EA5E9, stop:1 #2563EB); border-color: transparent; color: #FFFFFF; }
+QPushButton#cardAction:hover, QPushButton#starButton:hover { background: qlineargradient(x1:0, y1:0, x2:1, y2:1, stop:0 #0046FF, stop:1 #2563EB); border-color: transparent; color: #FFFFFF; }
 QPushButton#deleteAction:hover { background: #EF4444; border-color: transparent; }
-QPushButton#starButton:checked { color: #FBBF24; }
+QPushButton#starButton:checked { background: qlineargradient(x1:0, y1:0, x2:1, y2:1, stop:0 #0046FF, stop:1 #2563EB); border-color: transparent; }
 QCheckBox { spacing: 8px; }
+QPushButton#iconChoice { background: rgba(255, 255, 255, 0.05); border: 1px solid rgba(255, 255, 255, 0.08); border-radius: 11px; padding: 0px; }
+QPushButton#iconChoice:hover { background: rgba(0, 70, 255, 0.25); border-color: #0046FF; }
+QPushButton#iconChoice:checked { background: qlineargradient(x1:0, y1:0, x2:1, y2:1, stop:0 #0046FF, stop:1 #2563EB); border-color: transparent; }
 QCheckBox::indicator { width: 18px; height: 18px; border-radius: 6px; border: 1px solid rgba(255, 255, 255, 0.25); background: rgba(255, 255, 255, 0.05); }
-QCheckBox::indicator:checked { border-color: transparent; background: qlineargradient(x1:0, y1:0, x2:1, y2:1, stop:0 #0EA5E9, stop:1 #2563EB); }
+QCheckBox::indicator:checked { border-color: transparent; background: qlineargradient(x1:0, y1:0, x2:1, y2:1, stop:0 #0046FF, stop:1 #2563EB); }
 QPushButton#segment { background: rgba(255, 255, 255, 0.05); border: 1px solid rgba(255, 255, 255, 0.1); color: #B7BED3; border-radius: 10px; padding: 8px 10px; }
-QPushButton#segment:hover { border-color: #0EA5E9; color: #FFFFFF; }
-QPushButton#segment:checked { background: qlineargradient(x1:0, y1:0, x2:1, y2:1, stop:0 #0EA5E9, stop:1 #2563EB); border-color: transparent; color: #FFFFFF; }
+QPushButton#segment:hover { border-color: #0046FF; color: #FFFFFF; }
+QPushButton#segment:checked { background: qlineargradient(x1:0, y1:0, x2:1, y2:1, stop:0 #0046FF, stop:1 #2563EB); border-color: transparent; color: #FFFFFF; }
 QScrollArea, QScrollArea > QWidget > QWidget { background: transparent; }
 """
 
@@ -320,24 +327,27 @@ class MessageListWidget(QListWidget):
             event.ignore()
 
 
-GROUP_COLOR_ROLE = Qt.ItemDataRole.UserRole + 2
+GROUP_ICON_ROLE = Qt.ItemDataRole.UserRole + 2
 
 
 class GroupItemDelegate(QStyledItemDelegate):
-    """بيرسم نقطة لون المجموعة على اليمين جنب الاسم (الأيقونة العادية بتروح للشمال)."""
+    """بيرسم أيقونة المجموعة على اليمين جنب الاسم: رمادي، وأبيض للمجموعة المختارة."""
+
+    ICON_SIZE = 17
 
     def paint(self, painter, option, index):
         super().paint(painter, option, index)
-        color = index.data(GROUP_COLOR_ROLE)
-        if not color:
+        key = index.data(GROUP_ICON_ROLE)
+        if not key:
             return
-        painter.save()
-        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
-        painter.setPen(Qt.PenStyle.NoPen)
-        painter.setBrush(QColor(color))
-        center = QPointF(option.rect.right() - 20, option.rect.center().y() + 0.5)
-        painter.drawEllipse(center, 4.5, 4.5)
-        painter.restore()
+        selected = bool(option.state & QStyle.StateFlag.State_Selected)
+        hovered = bool(option.state & QStyle.StateFlag.State_MouseOver)
+        color = "#FFFFFF" if selected else ("#C9D1E4" if hovered else "#7C8496")
+        icon = group_icons.pixmap(key, color, self.ICON_SIZE)
+        size = self.ICON_SIZE
+        x = option.rect.right() - 14 - size
+        y = option.rect.center().y() - size // 2 + 1
+        painter.drawPixmap(x, y, icon)
 
 
 class GroupListWidget(QListWidget):
@@ -429,7 +439,7 @@ class SearchBox(QFrame):
         layout.setSpacing(8)
         icon = QLabel()
         icon.setObjectName("searchIcon")
-        icon.setPixmap(svg_pixmap("search", "#7DD3FC", 18))
+        icon.setPixmap(svg_pixmap("search", "#8FA9FF", 18))
         icon.setFixedWidth(20)
         icon.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.input = QLineEdit()
@@ -467,7 +477,7 @@ class SearchBox(QFrame):
         rect = QRectF(self.rect()).adjusted(1, 1, -1, -1)
         path = QPainterPath()
         path.addRoundedRect(rect, 14, 14)
-        painter.fillPath(path, effects.qcolor("#0A1424", 235))
+        painter.fillPath(path, effects.qcolor("#0E1218", 235))
         focused = self.input.hasFocus()
         painter.setPen(effects.gradient_border_pen(rect, effects.phase(6), 2.2 if focused else 1.6))
         painter.drawPath(path)
@@ -475,7 +485,7 @@ class SearchBox(QFrame):
 
 
 class MessageCard(QFrame):
-    """كارت الرسالة: الضغط عليه بيلصقها، وفيه تعديل وحذف ونجمة.
+    """كارت الرسالة: الضغط عليه بيلصقها، وفيه تعديل وحذف وتمييز.
 
     بيرسم نفسه: خلفية زجاجية، ولما الماوس يقف عليه حدود متدرّجة بتلف ولمعة
     بتمشي ورا الماوس وجلو أزرق تحته.
@@ -492,7 +502,7 @@ class MessageCard(QFrame):
 
     RADIUS = 18
 
-    def __init__(self, message, group_name, parent=None, draggable=False, color="#0EA5E9"):
+    def __init__(self, message, group_name, parent=None, draggable=False, color="#0046FF"):
         super().__init__(parent)
         self.message_id = message["id"]
         self.draggable = draggable
@@ -504,7 +514,9 @@ class MessageCard(QFrame):
         self._flash = 0.0
         self._ripple_center = QPointF()
         self.starred = bool(message.get("starred"))
-        # الرسالة المميزة بنجمة: إطار دهبي بيلف ولمعة بتعدي طول الوقت
+        # الرسالة المميزة: إطار كهربا أزرق بيرتعش ولمعة بتعدي طول الوقت
+        self._bolt_jitter = None
+        self._bolt_tick = 0
         self._star_timer = QTimer(self)
         self._star_timer.setInterval(1000 // effects.FPS)
         self._star_timer.timeout.connect(self._star_tick)
@@ -528,10 +540,6 @@ class MessageCard(QFrame):
 
         title_row = QHBoxLayout()
         title_row.setSpacing(8)
-        dot = QLabel()
-        dot.setPixmap(effects.dot_icon(color, 12).pixmap(12, 12))
-        dot.setFixedSize(14, 14)
-        title_row.addWidget(dot)
         title = QLabel(message["name"])
         title.setObjectName("messageTitle")
         title.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
@@ -543,9 +551,9 @@ class MessageCard(QFrame):
         star_button.setObjectName("starButton")
         star_button.setCheckable(True)
         star_button.setChecked(bool(message.get("starred")))
-        star_button.setToolTip("تمييز بنجمة")
+        star_button.setToolTip("تمييز الرسالة")
         star_button.setIconSize(QSize(15, 15))
-        star_icons = (make_icon("star", "#C9D1E4", 15), make_icon("star_filled", "#FBBF24", 15))
+        star_icons = (make_icon("bolt", "#C9D1E4", 15), make_icon("bolt", "#FFFFFF", 15))
         star_button.setIcon(star_icons[star_button.isChecked()])
 
         def on_star(checked, button=star_button):
@@ -604,9 +612,17 @@ class MessageCard(QFrame):
         else:
             self._star_timer.stop()
 
+    BOLT_POINTS = 170
+
     def _star_tick(self):
-        if self.animations_enabled:
-            self.update()
+        if not self.animations_enabled:
+            return
+        self._bolt_tick += 1
+        if self._bolt_tick % 2 == 0 or self._bolt_jitter is None:
+            self._bolt_jitter = [
+                [random.uniform(-1.0, 1.0) for _ in range(self.BOLT_POINTS)] for _ in range(2)
+            ]
+        self.update()
 
     def showEvent(self, event):
         super().showEvent(event)
@@ -616,32 +632,63 @@ class MessageCard(QFrame):
         super().hideEvent(event)
         self._sync_star_timer()
 
+    def _bolt_base(self, rect):
+        """نقط على محيط الكارت ومعاها اتجاه العمودي (لبرة) علشان نهزّها."""
+        key = (round(rect.width()), round(rect.height()))
+        if getattr(self, "_bolt_key", None) != key:
+            outline = QPainterPath()
+            outline.addRoundedRect(rect, self.RADIUS - 2, self.RADIUS - 2)
+            points = []
+            for i in range(self.BOLT_POINTS):
+                t = i / self.BOLT_POINTS
+                point = outline.pointAtPercent(t)
+                angle = math.radians(outline.angleAtPercent(t))
+                # العمودي على اتجاه الخط
+                points.append((point.x(), point.y(), math.sin(angle), math.cos(angle)))
+            self._bolt_key, self._bolt_points = key, points
+        return self._bolt_points
+
+    def _bolt_path(self, base, jitter, amplitude):
+        path = QPainterPath()
+        for i, (x, y, nx, ny) in enumerate(base):
+            offset = jitter[i] * amplitude
+            point = QPointF(x + nx * offset, y + ny * offset)
+            if i == 0:
+                path.moveTo(point)
+            else:
+                path.lineTo(point)
+        path.closeSubpath()
+        return path
+
     def _paint_star(self, painter, rect, path):
-        animated = self.animations_enabled
-        gold, amber, light = "#FBBF24", "#F59E0B", "#FDE68A"
-        if animated:
-            t = effects.phase(3.2)
-            if t < 0.55:
-                progress = t / 0.55
-                band = rect.width() * 0.45
-                x = rect.left() - band + (rect.width() + band * 2) * progress
-                shine = QLinearGradient(QPointF(x, rect.top()), QPointF(x + band, rect.bottom()))
-                shine.setColorAt(0.0, effects.qcolor(light, 0))
-                shine.setColorAt(0.5, effects.qcolor(light, 46))
-                shine.setColorAt(1.0, effects.qcolor(light, 0))
-                painter.fillPath(path, QBrush(shine))
-            angle = effects.phase(3.0) * 360
-            conical = QConicalGradient(rect.center(), -angle)
-            conical.setColorAt(0.0, effects.qcolor(gold))
-            conical.setColorAt(0.15, effects.qcolor(amber))
-            conical.setColorAt(0.35, effects.qcolor(gold, 40))
-            conical.setColorAt(0.65, effects.qcolor(gold, 40))
-            conical.setColorAt(0.85, effects.qcolor(light))
-            conical.setColorAt(1.0, effects.qcolor(gold))
-            painter.setPen(QPen(QBrush(conical), 1.8))
-        else:
-            painter.setPen(QPen(effects.qcolor(gold, 200), 1.6))
-        painter.drawPath(path)
+        blue, light, core = effects.ACCENT, "#78A0FF", "#D6E2FF"
+        if not self.animations_enabled or self._bolt_jitter is None:
+            painter.setPen(QPen(effects.qcolor(light, 210), 1.8))
+            painter.drawPath(path)
+            return
+        # لمعة زرقا بتعدي
+        t = effects.phase(3.2)
+        if t < 0.55:
+            band = rect.width() * 0.45
+            x = rect.left() - band + (rect.width() + band * 2) * (t / 0.55)
+            shine = QLinearGradient(QPointF(x, rect.top()), QPointF(x + band, rect.bottom()))
+            shine.setColorAt(0.0, effects.qcolor(light, 0))
+            shine.setColorAt(0.5, effects.qcolor(light, 40))
+            shine.setColorAt(1.0, effects.qcolor(light, 0))
+            painter.fillPath(path, QBrush(shine))
+        base = self._bolt_base(rect.adjusted(3, 3, -3, -3))
+        outer = self._bolt_path(base, self._bolt_jitter[0], 2.6)
+        inner = self._bolt_path(base, self._bolt_jitter[1], 1.3)
+        painter.save()
+        painter.setBrush(Qt.BrushStyle.NoBrush)
+        # توهج حوالين الكهربا، ثم الخط نفسه، ثم قلب أبيض مزرق
+        painter.setPen(QPen(effects.qcolor(blue, 70), 5.5, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap, Qt.PenJoinStyle.RoundJoin))
+        painter.drawPath(outer)
+        painter.setPen(QPen(effects.qcolor(light, 190), 1.9, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap, Qt.PenJoinStyle.RoundJoin))
+        painter.drawPath(outer)
+        painter.setPen(QPen(effects.qcolor(core, 235), 1.2, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap, Qt.PenJoinStyle.RoundJoin))
+        painter.drawPath(inner)
+        painter.restore()
 
     def _set_hover(self, value):
         self._hover = value
@@ -702,7 +749,7 @@ class MessageCard(QFrame):
         rect = QRectF(self.rect()).adjusted(1, 1, -1, -1)
         path = QPainterPath()
         path.addRoundedRect(rect, self.RADIUS, self.RADIUS)
-        painter.fillPath(path, effects.qcolor("#0E1A2E", 175 if not self.dragging else 230))
+        painter.fillPath(path, effects.qcolor("#121720", 175 if not self.dragging else 230))
 
         hover = max(self._hover, 1.0 if self.dragging else 0.0)
         if hover > 0:
@@ -787,6 +834,61 @@ class MessageCard(QFrame):
             event.accept()
             return
         super().mouseDoubleClickEvent(event)
+
+
+class GroupIconDialog(QDialog):
+    """اختيار أيقونة للمجموعة من شبكة أيقونات، أو الرجوع للاختيار التلقائي."""
+
+    COLUMNS = 8
+
+    def __init__(self, parent, group):
+        super().__init__(parent)
+        self.setWindowTitle("أيقونة المجموعة")
+        self.chosen = group.get("icon")
+        current = group_icons.icon_for(group)
+        auto = group_icons.auto_icon(group.get("name"))
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(18, 16, 18, 16)
+        layout.setSpacing(12)
+        heading = QLabel(f"اختار أيقونة لمجموعة: {group.get('name', '')}")
+        heading.setObjectName("settingsHeading")
+        layout.addWidget(heading)
+
+        grid_widget = QWidget()
+        grid = QGridLayout(grid_widget)
+        grid.setSpacing(6)
+        grid.setContentsMargins(0, 0, 0, 0)
+        for index, key in enumerate(group_icons.ORDER):
+            button = QPushButton()
+            button.setObjectName("iconChoice")
+            button.setCheckable(True)
+            button.setChecked(key == current)
+            button.setFixedSize(46, 46)
+            button.setIcon(QIcon(group_icons.pixmap(key, "#E6EAF2", 20)))
+            button.setIconSize(QSize(20, 20))
+            button.setToolTip(group_icons.LABELS[key])
+            button.setCursor(Qt.CursorShape.PointingHandCursor)
+            button.clicked.connect(lambda _=False, k=key: self._pick(k))
+            grid.addWidget(button, index // self.COLUMNS, index % self.COLUMNS)
+        layout.addWidget(grid_widget)
+
+        row = QHBoxLayout()
+        auto_button = QPushButton("  تلقائي من الاسم")
+        auto_button.setObjectName("secondary")
+        auto_button.setIcon(QIcon(group_icons.pixmap(auto, "#8FA9FF", 16)))
+        auto_button.setToolTip("البرنامج يختار الأيقونة من اسم المجموعة")
+        auto_button.clicked.connect(lambda: self._pick(None))
+        row.addWidget(auto_button)
+        row.addStretch(1)
+        cancel = QPushButton("إلغاء")
+        cancel.setObjectName("secondary")
+        cancel.clicked.connect(self.reject)
+        row.addWidget(cancel)
+        layout.addLayout(row)
+
+    def _pick(self, key):
+        self.chosen = key
+        self.accept()
 
 
 class KeybindCaptureDialog(QDialog):
@@ -1087,7 +1189,7 @@ class SettingsDialog(QDialog):
         ):
             button = QPushButton("  " + text)
             button.setObjectName("secondary")
-            button.setIcon(make_icon(icon, "#7DD3FC", 16))
+            button.setIcon(make_icon(icon, "#8FA9FF", 16))
             button.clicked.connect(lambda _=False, h=handler: getattr(self.parent(), h)())
             backup_row.addWidget(button)
         card.addLayout(backup_row)
@@ -1396,13 +1498,28 @@ class MainWindow(QMainWindow):
             return
         gid = item.data(Qt.ItemDataRole.UserRole)
         menu = QMenu()
-        rename = menu.addAction("Rename")
-        delete = menu.addAction("Delete")
+        rename = menu.addAction("تغيير الاسم")
+        change_icon = menu.addAction("تغيير الأيقونة")
+        menu.addSeparator()
+        delete = menu.addAction("حذف المجموعة")
         action = menu.exec(self.group_list.mapToGlobal(pos))
         if action == rename:
             self._rename_group(item, gid)
+        elif action == change_icon:
+            self._change_group_icon(gid)
         elif action == delete:
             self._delete_group(gid)
+
+    def _change_group_icon(self, gid):
+        group = next((g for g in self.store.list_groups() if g["id"] == gid), None)
+        if group is None:
+            return
+        dialog = GroupIconDialog(self, group)
+        if dialog.exec() != QDialog.DialogCode.Accepted:
+            return
+        self.store.set_group_icon(gid, dialog.chosen)
+        self._refresh_groups()
+        self.sync.schedule()
 
 
     def _delete_group(self, gid):
@@ -1626,7 +1743,7 @@ class MainWindow(QMainWindow):
         brand_layout.setSpacing(10)
         self.logo = effects.LogoWidget(load_brand_pixmap(112), 54)
         brand_layout.addWidget(self.logo)
-        brand = QLabel('ebo <span style="color:#38BDF8;">clipboard</span>')
+        brand = QLabel('ebo <span style="color:#3B6BFF;">clipboard</span>')
         brand.setObjectName("appTitle")
         brand.setTextFormat(Qt.TextFormat.RichText)
         brand_layout.addWidget(brand, 1)
@@ -1653,7 +1770,7 @@ class MainWindow(QMainWindow):
         sidebar_layout.addWidget(self.group_list, 1)
 
         self.add_group_button = QPushButton("  مجموعة جديدة")
-        self.add_group_button.setIcon(make_icon("plus", "#7DD3FC", 16))
+        self.add_group_button.setIcon(make_icon("plus", "#8FA9FF", 16))
         self.add_group_button.setObjectName("addGroupButton")
         self.add_group_button.setFixedHeight(44)
         self.add_group_button.setCursor(Qt.CursorShape.PointingHandCursor)
@@ -1673,11 +1790,11 @@ class MainWindow(QMainWindow):
         local_status_layout.setSpacing(0)
         self.sync_title_label = QLabel("حساب محلي")
         self.sync_title_label.setObjectName("localStatus")
-        self.sync_title_label.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
+        self.sync_title_label.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignAbsolute | Qt.AlignmentFlag.AlignVCenter)
         self.sync_title_label.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
         self.sync_detail_label = QLabel("البيانات محفوظة على هذا الجهاز")
         self.sync_detail_label.setObjectName("localStatusDetail")
-        self.sync_detail_label.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
+        self.sync_detail_label.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignAbsolute | Qt.AlignmentFlag.AlignVCenter)
         self.sync_detail_label.setWordWrap(False)
         self.sync_detail_label.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
         local_status_layout.addWidget(self.sync_title_label)
@@ -1951,7 +2068,7 @@ class MainWindow(QMainWindow):
         selected_row = -1
         for row, group in enumerate(groups):
             item = QListWidgetItem(group["name"])
-            item.setData(GROUP_COLOR_ROLE, effects.group_color(group["id"]))
+            item.setData(GROUP_ICON_ROLE, group_icons.icon_for(group))
             item.setData(Qt.ItemDataRole.UserRole, group["id"])
             item.setData(Qt.ItemDataRole.UserRole + 1, group["name"])
             item.setTextAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)

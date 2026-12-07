@@ -150,7 +150,7 @@ def _email_from_id_token(id_token):
 _DONE_PAGE = """<!doctype html><html dir="rtl" lang="ar"><meta charset="utf-8">
 <title>ebo clipboard</title>
 <body style="margin:0;height:100vh;display:flex;align-items:center;justify-content:center;
-background:#03101A;color:#E6EAF2;font-family:Segoe UI,Tahoma,sans-serif;text-align:center">
+background:#0A1633;color:#E6EAF2;font-family:Segoe UI,Tahoma,sans-serif;text-align:center">
 <div><div style="font-size:42px;color:%s">%s</div><h2>%s</h2>
 <p style="color:#8A93AD">%s</p></div></body></html>"""
 

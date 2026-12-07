@@ -87,6 +87,7 @@ def get_conn(path=None):
         _ensure_column(conn, table, "updated_at", "INTEGER NOT NULL DEFAULT 0")
         _ensure_column(conn, table, "deleted", "INTEGER NOT NULL DEFAULT 0")
     _ensure_column(conn, "messages", "image_hash", "TEXT")
+    _ensure_column(conn, "groups", "icon", "TEXT")
     _backfill_sync_columns(conn)
     conn.execute("CREATE UNIQUE INDEX IF NOT EXISTS idx_groups_uid ON groups(uid)")
     conn.execute("CREATE UNIQUE INDEX IF NOT EXISTS idx_messages_uid ON messages(uid)")
@@ -116,9 +117,9 @@ class Store:
     # ---------- المجموعات ----------
     def list_groups(self):
         cur = self.conn.execute(
-            "SELECT id, name, position FROM groups WHERE deleted = 0 ORDER BY position, uid"
+            "SELECT id, name, position, icon FROM groups WHERE deleted = 0 ORDER BY position, uid"
         )
-        return [{"id": r[0], "name": r[1], "position": r[2]} for r in cur.fetchall()]
+        return [{"id": r[0], "name": r[1], "position": r[2], "icon": r[3] or None} for r in cur.fetchall()]
 
     def add_group(self, name):
         cur = self.conn.execute("SELECT COALESCE(MAX(position), -1) + 1 FROM groups WHERE deleted = 0")
@@ -129,6 +130,11 @@ class Store:
         )
         self._commit()
         return cur.lastrowid
+
+    def set_group_icon(self, group_id, icon):
+        """icon = None يعني يرجع للاختيار التلقائي من الاسم."""
+        self.conn.execute("UPDATE groups SET icon = ?, updated_at = ? WHERE id = ?", (icon or None, now_ms(), group_id))
+        self._commit()
 
     def rename_group(self, group_id, name):
         self.conn.execute("UPDATE groups SET name = ?, updated_at = ? WHERE id = ?", (name, now_ms(), group_id))
@@ -254,10 +260,12 @@ class Store:
     # ---------- المزامنة ----------
     def snapshot(self):
         groups = {}
-        for uid, name, position, updated_at, deleted in self.conn.execute(
-            "SELECT uid, name, position, updated_at, deleted FROM groups"
+        for uid, name, position, updated_at, deleted, icon in self.conn.execute(
+            "SELECT uid, name, position, updated_at, deleted, icon FROM groups"
         ):
             groups[uid] = {"name": name, "position": position, "updated_at": updated_at, "deleted": deleted}
+            if icon:  # بيتحط بس لو متحدد، علشان النسخ القديمة يفضل الـ hash بتاعها زي ما هو
+                groups[uid]["icon"] = icon
         messages = {}
         for row in self.conn.execute(
             "SELECT m.uid, g.uid, m.name, m.content, m.position, m.keybind, m.starred, "
@@ -280,19 +288,19 @@ class Store:
         c = self.conn
         group_ids = {uid: gid for gid, uid in c.execute("SELECT id, uid FROM groups")}
         for uid, g in state["groups"].items():
-            new_values = (g["name"], g["position"], g["updated_at"], g["deleted"])
+            new_values = (g["name"], g["position"], g["updated_at"], g["deleted"], g.get("icon") or None)
             if uid in group_ids:
                 current = c.execute(
-                    "SELECT name, position, updated_at, deleted FROM groups WHERE uid = ?", (uid,)
+                    "SELECT name, position, updated_at, deleted, icon FROM groups WHERE uid = ?", (uid,)
                 ).fetchone()
                 if tuple(current) != new_values:
                     c.execute(
-                        "UPDATE groups SET name = ?, position = ?, updated_at = ?, deleted = ? WHERE uid = ?",
+                        "UPDATE groups SET name = ?, position = ?, updated_at = ?, deleted = ?, icon = ? WHERE uid = ?",
                         new_values + (uid,),
                     )
             else:
                 cur = c.execute(
-                    "INSERT INTO groups (name, position, updated_at, deleted, uid) VALUES (?, ?, ?, ?, ?)",
+                    "INSERT INTO groups (name, position, updated_at, deleted, icon, uid) VALUES (?, ?, ?, ?, ?, ?)",
                     new_values + (uid,),
                 )
                 group_ids[uid] = cur.lastrowid
@@ -360,6 +368,7 @@ class Store:
             msgs = self.list_messages(g["id"])
             data["groups"].append({
                 "name": g["name"],
+                "icon": g.get("icon"),
                 "messages": [{
                     "name": m["name"],
                     "content": m["content"],
@@ -387,6 +396,8 @@ class Store:
             used_keybinds.add(toggle_keybind)
         for g in data.get("groups", []):
             gid = self.add_group(g["name"])
+            if g.get("icon"):
+                self.set_group_icon(gid, g["icon"])
             for m in g.get("messages", []):
                 # الصور اتشالت من البرنامج: رسالة كانت صورة بس من غير نص بتتجاهل
                 if not (m.get("content") or "").strip():

@@ -56,6 +56,8 @@ def normalize_state(raw):
             "updated_at": int(g.get("updated_at", 0)),
             "deleted": int(bool(g.get("deleted", 0))),
         }
+        if g.get("icon"):
+            state["groups"][uid]["icon"] = str(g["icon"])
     for uid, m in (raw.get("messages") or {}).items():
         state["messages"][uid] = {
             "group": m.get("group"),
