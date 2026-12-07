@@ -110,7 +110,7 @@ def main():
             window.toggle_visible()
         elif action.startswith("msg:"):
             msg_id = int(action.split(":", 1)[1])
-            window.paste_message_by_id(msg_id)
+            window.paste_message_by_id(msg_id, strike=True)
 
     bridge.triggered.connect(handle_action)
     listener.start()

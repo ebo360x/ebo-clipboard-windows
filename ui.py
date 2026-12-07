@@ -31,6 +31,7 @@ from updater import UpdateManager
 from version import __version__
 
 import inputsim
+import caret_strike
 import ditto_export
 import autostart
 import ditto_import
@@ -1557,11 +1558,11 @@ class SettingsDialog(QDialog):
 class MainWindow(QMainWindow):
 
 
-    def _do_paste_hidden(self, content):
+    def _do_paste_hidden(self, content, strike=False):
         was_visible = self.isVisible()
         self.hide()
         delay = 180 if was_visible else 0
-        QTimer.singleShot(delay, lambda: self._do_paste(content))
+        QTimer.singleShot(delay, lambda: self._do_paste(content, strike))
 
 
     def _on_search_changed(self, text):
@@ -1718,18 +1719,26 @@ class MainWindow(QMainWindow):
                 self.store.set_setting(key, "")
                 QMessageBox.information(self, "تعارض اختصار", f'الاختصار ده كان متسجل لـ"{label}" في الإعدادات، اتشال منه.')
 
-    def paste_message_by_id(self, mid):
+    def paste_message_by_id(self, mid, strike=True):
+        """strike: إطار خانة الكتابة بيتكهرب (بالكيبايند أو بالضغط على الرسالة)."""
         all_msgs = self.store.list_all_messages()
         msg = next((m for m in all_msgs if m["id"] == mid), None)
         if not msg:
             return
-        self._do_paste_hidden(msg["content"])
+        self._do_paste_hidden(msg["content"], strike)
 
-    def _do_paste(self, content):
+    def _do_paste(self, content, strike=False):
         try:
             inputsim.paste_text(content)
         except Exception as e:
             show_error_dialog(self, "Paste failed", str(e))
+            return
+        if strike and self.animations_enabled:
+            try:
+                # بعد اللصق: البرق بيظهر لما خانة الكتابة تخلص تكبر
+                caret_strike.strike_after_paste()
+            except Exception as e:  # noqa: BLE001
+                print(f"[ebo-clipboard] caret strike failed: {e}")
 
     def simulate_backspace(self):
         try:
