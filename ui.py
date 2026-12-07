@@ -8,7 +8,8 @@ from PyQt6.QtWidgets import (
     QVBoxLayout, QHBoxLayout, QLabel, QDialog, QTextEdit, QMenu, QSystemTrayIcon,
     QFileDialog, QMessageBox, QAbstractItemView, QInputDialog,
     QFrame, QApplication, QListView, QToolTip, QSizePolicy, QGraphicsDropShadowEffect,
-    QProgressDialog, QGraphicsOpacityEffect, QCheckBox, QScrollArea, QStyle
+    QProgressDialog, QGraphicsOpacityEffect, QCheckBox, QScrollArea, QStyle,
+    QStyledItemDelegate, QStyleOptionViewItem
 )
 from PyQt6.QtCore import (
     Qt, QTimer, QSize, pyqtSignal, QEvent, QBuffer, QIODevice, QMimeData,
@@ -208,7 +209,7 @@ QListWidget { background: transparent; border: none; outline: none; }
 QListWidget::item:focus { outline: none; border: none; }
 QListWidget#msgList::item { padding: 5px; margin: 0px; border: none; background: transparent; }
 QListWidget#msgList::item:selected, QListWidget#msgList::item:hover { background: transparent; }
-QListWidget#groupList::item { padding: 11px 14px; border-radius: 14px; margin: 2px 0; color: #B7BED3; font-weight: bold; }
+QListWidget#groupList::item { padding: 11px 34px 11px 14px; border-radius: 14px; margin: 2px 0; color: #B7BED3; font-weight: bold; }
 QListWidget#groupList::item:selected { background: transparent; color: #FFFFFF; }
 QListWidget#groupList::item:hover:!selected { background: rgba(255, 255, 255, 0.05); color: #FFFFFF; }
 QFrame#sidebar { background: rgba(6, 14, 26, 0.62); border-left: 1px solid rgba(255, 255, 255, 0.07); }
@@ -319,6 +320,26 @@ class MessageListWidget(QListWidget):
             event.ignore()
 
 
+GROUP_COLOR_ROLE = Qt.ItemDataRole.UserRole + 2
+
+
+class GroupItemDelegate(QStyledItemDelegate):
+    """بيرسم نقطة لون المجموعة على اليمين جنب الاسم (الأيقونة العادية بتروح للشمال)."""
+
+    def paint(self, painter, option, index):
+        super().paint(painter, option, index)
+        color = index.data(GROUP_COLOR_ROLE)
+        if not color:
+            return
+        painter.save()
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        painter.setPen(Qt.PenStyle.NoPen)
+        painter.setBrush(QColor(color))
+        center = QPointF(option.rect.right() - 20, option.rect.center().y() + 0.5)
+        painter.drawEllipse(center, 4.5, 4.5)
+        painter.restore()
+
+
 class GroupListWidget(QListWidget):
     """قايمة المجموعات: شريط منوّر بيتزحلق لحد المجموعة المختارة."""
 
@@ -330,6 +351,7 @@ class GroupListWidget(QListWidget):
         self.setDragEnabled(True)
         self.setAcceptDrops(True)
         self.animations_enabled = True
+        self.setItemDelegate(GroupItemDelegate(self))
         self._indicator = QRectF()
         self._indicator_anim = QVariantAnimation(self)
         self._indicator_anim.setDuration(450)
@@ -481,6 +503,11 @@ class MessageCard(QFrame):
         self._hover = 0.0
         self._flash = 0.0
         self._ripple_center = QPointF()
+        self.starred = bool(message.get("starred"))
+        # الرسالة المميزة بنجمة: إطار دهبي بيلف ولمعة بتعدي طول الوقت
+        self._star_timer = QTimer(self)
+        self._star_timer.setInterval(1000 // effects.FPS)
+        self._star_timer.timeout.connect(self._star_tick)
         self.setObjectName("msgCard")
         self.setFixedSize(CARD_MIN_WIDTH + 52, CARD_HEIGHT)
         self.setCursor(Qt.CursorShape.PointingHandCursor)
@@ -523,6 +550,9 @@ class MessageCard(QFrame):
 
         def on_star(checked, button=star_button):
             button.setIcon(star_icons[bool(checked)])
+            self.starred = bool(checked)
+            self._sync_star_timer()
+            self.update()
             self.star_toggled.emit(self.message_id, checked)
 
         star_button.toggled.connect(on_star)
@@ -567,6 +597,52 @@ class MessageCard(QFrame):
             label.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
 
     # -- الحركة
+    def _sync_star_timer(self):
+        if self.starred and self.isVisible():
+            if not self._star_timer.isActive():
+                self._star_timer.start()
+        else:
+            self._star_timer.stop()
+
+    def _star_tick(self):
+        if self.animations_enabled:
+            self.update()
+
+    def showEvent(self, event):
+        super().showEvent(event)
+        self._sync_star_timer()
+
+    def hideEvent(self, event):
+        super().hideEvent(event)
+        self._sync_star_timer()
+
+    def _paint_star(self, painter, rect, path):
+        animated = self.animations_enabled
+        gold, amber, light = "#FBBF24", "#F59E0B", "#FDE68A"
+        if animated:
+            t = effects.phase(3.2)
+            if t < 0.55:
+                progress = t / 0.55
+                band = rect.width() * 0.45
+                x = rect.left() - band + (rect.width() + band * 2) * progress
+                shine = QLinearGradient(QPointF(x, rect.top()), QPointF(x + band, rect.bottom()))
+                shine.setColorAt(0.0, effects.qcolor(light, 0))
+                shine.setColorAt(0.5, effects.qcolor(light, 46))
+                shine.setColorAt(1.0, effects.qcolor(light, 0))
+                painter.fillPath(path, QBrush(shine))
+            angle = effects.phase(3.0) * 360
+            conical = QConicalGradient(rect.center(), -angle)
+            conical.setColorAt(0.0, effects.qcolor(gold))
+            conical.setColorAt(0.15, effects.qcolor(amber))
+            conical.setColorAt(0.35, effects.qcolor(gold, 40))
+            conical.setColorAt(0.65, effects.qcolor(gold, 40))
+            conical.setColorAt(0.85, effects.qcolor(light))
+            conical.setColorAt(1.0, effects.qcolor(gold))
+            painter.setPen(QPen(QBrush(conical), 1.8))
+        else:
+            painter.setPen(QPen(effects.qcolor(gold, 200), 1.6))
+        painter.drawPath(path)
+
     def _set_hover(self, value):
         self._hover = value
         self.apply_glow(max(value, 1.0 if self.dragging else 0.0))
@@ -638,7 +714,9 @@ class MessageCard(QFrame):
 
         painter.setPen(QPen(effects.qcolor("#FFFFFF", 22), 1))
         painter.drawPath(path)
-        if hover > 0:
+        if self.starred:
+            self._paint_star(painter, rect, path)
+        elif hover > 0:
             angle = effects.phase(2.5) * 360 if self.animations_enabled else 45
             conical = QConicalGradient(rect.center(), -angle)
             conical.setColorAt(0.0, effects.qcolor(effects.ACCENT, 255 * hover))
@@ -1872,7 +1950,8 @@ class MainWindow(QMainWindow):
         self.group_list.clear()
         selected_row = -1
         for row, group in enumerate(groups):
-            item = QListWidgetItem(effects.dot_icon(effects.group_color(group["id"]), 12), group["name"])
+            item = QListWidgetItem(group["name"])
+            item.setData(GROUP_COLOR_ROLE, effects.group_color(group["id"]))
             item.setData(Qt.ItemDataRole.UserRole, group["id"])
             item.setData(Qt.ItemDataRole.UserRole + 1, group["name"])
             item.setTextAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
