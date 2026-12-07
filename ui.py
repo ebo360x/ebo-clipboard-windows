@@ -31,6 +31,7 @@ from updater import UpdateManager
 from version import __version__
 
 import inputsim
+import ditto_export
 import autostart
 import ditto_import
 import effects
@@ -68,6 +69,7 @@ ICONS = {
     "trash": '<path d="M3 6h18"/><path d="M19 6v14c0 1-1 2-2 2H7c-1 0-2-1-2-2V6"/><path d="M8 6V4c0-1 1-2 2-2h4c1 0 2 1 2 2v2"/><path d="M10 11v6"/><path d="M14 11v6"/>',
     "folder": '<path d="M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z"/>',
     "database": '<ellipse cx="12" cy="5" rx="9" ry="3"/><path d="M3 5v14a9 3 0 0 0 18 0V5"/><path d="M3 12a9 3 0 0 0 18 0"/>',
+    "export": '<path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><path d="M17 8l-5-5-5 5"/><path d="M12 3v12"/>',
     "plus": '<path d="M5 12h14"/><path d="M12 5v14"/>',
     "settings": '<path d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z"/><circle cx="12" cy="12" r="3"/>',
     "star": '<path d="M11.525 2.295a.53.53 0 0 1 .95 0l2.31 4.679a2.123 2.123 0 0 0 1.595 1.16l5.166.756a.53.53 0 0 1 .294.904l-3.736 3.638a2.123 2.123 0 0 0-.611 1.878l.882 5.14a.53.53 0 0 1-.771.56l-4.618-2.428a2.122 2.122 0 0 0-1.973 0L6.396 21.01a.53.53 0 0 1-.77-.56l.881-5.139a2.122 2.122 0 0 0-.611-1.879L2.16 9.795a.53.53 0 0 1 .294-.906l5.165-.755a2.122 2.122 0 0 0 1.597-1.16z"/>',
@@ -1272,23 +1274,25 @@ class SettingsDialog(QDialog):
 
         # ---- النسخ الاحتياطي
         card = self._section(layout, "النسخ الاحتياطي")
-        backup_hint = QLabel("احفظ نسخة من كل رسايلك في ملف، أو رجّعها، أو انقل رسايلك من برنامج ديتو.")
+        backup_hint = QLabel("احفظ نسخة من كل رسايلك في ملف، أو رجّعها، أو انقل رسايلك من برنامج ديتو وإليه.")
         backup_hint.setObjectName("pageSubtitle")
         backup_hint.setWordWrap(True)
         card.addWidget(backup_hint)
-        backup_row = QHBoxLayout()
-        backup_row.setSpacing(8)
-        for text, icon, handler in (
-            ("تصدير نسخة", "database", "_export_messages"),
-            ("استرجاع نسخة", "folder", "_import_messages"),
-            ("استيراد من ديتو", "plus", "_import_ditto"),
+        for buttons in (
+            (("تصدير نسخة", "database", "_export_messages"),
+             ("استرجاع نسخة", "folder", "_import_messages")),
+            (("استيراد من ديتو", "plus", "_import_ditto"),
+             ("تصدير لديتو", "export", "_export_ditto")),
         ):
-            button = QPushButton("  " + text)
-            button.setObjectName("secondary")
-            button.setIcon(make_icon(icon, "#8FA9FF", 16))
-            button.clicked.connect(lambda _=False, h=handler: getattr(self.parent(), h)())
-            backup_row.addWidget(button)
-        card.addLayout(backup_row)
+            backup_row = QHBoxLayout()
+            backup_row.setSpacing(8)
+            for text, icon, handler in buttons:
+                button = QPushButton("  " + text)
+                button.setObjectName("secondary")
+                button.setIcon(make_icon(icon, "#8FA9FF", 16))
+                button.clicked.connect(lambda _=False, h=handler: getattr(self.parent(), h)())
+                backup_row.addWidget(button)
+            card.addLayout(backup_row)
 
         # ---- التشغيل
         if autostart.supported():
@@ -2148,6 +2152,26 @@ class MainWindow(QMainWindow):
             QMessageBox.information(self, "استيراد", "تم استيراد رسائل Ditto بنجاح")
         except Exception as exc:
             show_error_dialog(self, "فشل الاستيراد", str(exc))
+
+    def _export_ditto(self):
+        path, _ = QFileDialog.getSaveFileName(
+            self, "تصدير لديتو", "ebo-clipboard-ditto.db", "Ditto (*.db)"
+        )
+        if not path:
+            return
+        if not path.lower().endswith(".db"):
+            path += ".db"
+        try:
+            groups, messages, shortcuts = ditto_export.export_store(self.store, path)
+        except Exception as exc:
+            show_error_dialog(self, "فشل التصدير", str(exc))
+            return
+        QMessageBox.information(
+            self,
+            "تصدير لديتو",
+            f"اتصدّر {messages} رسالة في {groups} مجموعة، ومعاهم {shortcuts} اختصار.\n\n"
+            "افتح الملف في ديتو من الإعدادات، من مكان قاعدة البيانات.",
+        )
 
     def _export_messages(self):
         path, _ = QFileDialog.getSaveFileName(
