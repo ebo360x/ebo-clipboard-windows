@@ -31,6 +31,7 @@ from updater import UpdateManager
 from version import __version__
 
 import inputsim
+import autostart
 import ditto_import
 import effects
 import gdrive
@@ -832,6 +833,7 @@ class MessageCard(QFrame):
             overlay.hide()
 
     def _animate_hover(self, target):
+        self._hover_goal = target
         self._hover_anim.stop()
         if not self.animations_enabled:
             self._set_hover(target)
@@ -849,6 +851,14 @@ class MessageCard(QFrame):
     def enterEvent(self, event):
         self._animate_hover(1.0)
         super().enterEvent(event)
+
+    def sync_hover(self, inside_view):
+        """ويندوز مش بيبعت دخول/خروج الماوس لما القايمة تتحرك بالسكرول والماوس
+        واقف، فنحسبها بنفسنا من مكان الماوس."""
+        inside = inside_view and self.rect().contains(self.mapFromGlobal(QCursor.pos()))
+        target = 1.0 if inside else 0.0
+        if getattr(self, "_hover_goal", None) != target:
+            self._animate_hover(target)
 
     def leaveEvent(self, event):
         self._animate_hover(0.0)
@@ -1280,6 +1290,14 @@ class SettingsDialog(QDialog):
             backup_row.addWidget(button)
         card.addLayout(backup_row)
 
+        # ---- التشغيل
+        if autostart.supported():
+            card = self._section(layout, "التشغيل")
+            self.autostart_check = QCheckBox("افتح البرنامج مع ويندوز")
+            self.autostart_check.setChecked(autostart.is_enabled())
+            self.autostart_check.toggled.connect(self._set_autostart)
+            card.addWidget(self.autostart_check)
+
         # ---- الشكل
         card = self._section(layout, "الشكل")
         self.animations_check = QCheckBox("تشغيل الأنيميشن والخلفية المتحركة")
@@ -1505,6 +1523,15 @@ class SettingsDialog(QDialog):
             return
         self.sync.sync_now("manual")
         self._say("بدأت المزامنة، تابع الحالة في أسفل القائمة الجانبية.")
+
+    def _set_autostart(self, enabled):
+        try:
+            autostart.set_enabled(enabled)
+        except OSError as error:
+            self.autostart_check.blockSignals(True)
+            self.autostart_check.setChecked(not enabled)
+            self.autostart_check.blockSignals(False)
+            QMessageBox.warning(self, "التشغيل مع ويندوز", "معرفتش أغيّر الإعداد:\n" + str(error))
 
     def _set_animations(self, enabled):
         self.store.set_setting("ui_animations", "1" if enabled else "0")
@@ -1778,6 +1805,7 @@ class MainWindow(QMainWindow):
         self._message_rows = []
         self._message_rows_group_id = None
         self._card_animations = {}
+        self._enter_animations = []
         self._drag = None
         self._drag_timer = QTimer(self)
         self._drag_timer.setInterval(25)
@@ -2300,17 +2328,22 @@ class MainWindow(QMainWindow):
             sequence.addPause(min(index, 14) * 45)
             sequence.addAnimation(both)
 
-            def done(c=card, effect=opacity):
+            def done(c=card, effect=opacity, s=sequence):
+                if s in self._enter_animations:
+                    self._enter_animations.remove(s)
                 if c.graphicsEffect() is effect:
                     c.setGraphicsEffect(None)
                 if c.underMouse():
                     c.apply_glow(1.0)
 
             sequence.finished.connect(done)
+            self._enter_animations.append(sequence)
             sequence.start(QAbstractAnimation.DeletionPolicy.DeleteWhenStopped)
             index += 1
 
     def _apply_grid_size(self):
+        if not self._drag:
+            self._snap_cards()
         available = max(self.msg_list.width() - 14, CARD_MIN_WIDTH + 20)
         columns = max(1, available // (CARD_MIN_WIDTH + 20))
         cell_width = available // columns
@@ -2354,6 +2387,21 @@ class MainWindow(QMainWindow):
         for animation in animations:
             animation.stop()
             animation.deleteLater()
+        enter = self._enter_animations
+        self._enter_animations = []
+        for sequence in enter:
+            sequence.stop()
+        for card in self._card_widgets():
+            if isinstance(card.graphicsEffect(), QGraphicsOpacityEffect):
+                card.setGraphicsEffect(None)
+
+    def _snap_cards(self):
+        """الأنيميشن بيحرك الكروت لأماكن ثابتة، فلو القايمة اتحركت أو اتغير
+        حجمها في النص الكروت بتقف في أماكن غلط. نوقفه ونرجّع كل كارت لمكانه."""
+        if not self._card_animations and not self._enter_animations:
+            return
+        self._stop_card_animations()
+        self.msg_list.updateEditorGeometries()
 
     def _animate_card_to(self, card, target, duration=220):
         key = card.message_id
@@ -2474,9 +2522,21 @@ class MainWindow(QMainWindow):
                 card.move(target)
 
     def _on_list_scrolled(self, _value):
+        if not self._drag:
+            self._snap_cards()
+            QTimer.singleShot(0, self._sync_card_hover)
         if self._drag:
             self._update_drag(animate=False)
             QTimer.singleShot(0, lambda: self._drag and self._update_drag(animate=False))
+
+    def _sync_card_hover(self):
+        if self._drag:
+            return
+        viewport = self.msg_list.viewport()
+        under = QApplication.widgetAt(QCursor.pos())
+        inside = under is not None and (under is viewport or viewport.isAncestorOf(under))
+        for card in self._card_widgets():
+            card.sync_hover(inside)
 
     def _drag_autoscroll(self):
         drag = self._drag

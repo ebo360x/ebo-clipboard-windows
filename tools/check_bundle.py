@@ -1,6 +1,6 @@
 """يتأكد إن الـ exe اللي طلع من PyInstaller فيه الموديولات المهمة.
 
-الاستخدام: python tools/check_bundle.py "build/release/ebo clipboard.exe" 1.4
+الاستخدام: python tools/check_bundle.py "build/release/1.4/folder/ebo clipboard/ebo clipboard.exe" 1.4
 لو حاجة ناقصة (زي keyring) بيطلع بكود خطأ علشان السكريبت يوقف قبل الرفع.
 """
 import os
@@ -9,13 +9,19 @@ import tempfile
 
 from PyInstaller.archive.readers import CArchiveReader, ZlibArchiveReader
 
-REQUIRED = ("keyring", "keyring.backends.Windows", "sync", "db", "ui", "hotkeys", "version", "updater", "ditto_import", "truststore", "PyQt6", "effects", "gdrive", "group_icons")
+REQUIRED = ("keyring", "keyring.backends.Windows", "sync", "db", "ui", "hotkeys", "version", "updater", "ditto_import", "truststore", "PyQt6", "effects", "gdrive", "group_icons", "autostart", "inputsim")
 REQUIRED_DATA = ("icon.png", "google_client.json")
 
 
 def main(exe_path, expected_version=None):
     archive = CArchiveReader(exe_path)
     names = list(archive.toc)
+    # نسخة الفولدر: الملفات الإضافية (الخطوط والأيقونة) في _internal جنب الـ exe
+    internal = os.path.join(os.path.dirname(os.path.abspath(exe_path)), "_internal")
+    if os.path.isdir(internal):
+        for folder, _dirs, files in os.walk(internal):
+            for name in files:
+                names.append(os.path.relpath(os.path.join(folder, name), internal).replace(os.sep, "/"))
     pyz_name = next((n for n in names if n.endswith(".pyz")), None)
     if pyz_name is None:
         print("FAIL: no PYZ archive inside the exe")

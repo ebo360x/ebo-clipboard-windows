@@ -3,8 +3,10 @@
 - بنعرف آخر نسخة من التحويلة (redirect) بتاعة /releases/latest بدل GitHub API،
   علشان الـ API ليه حد 60 طلب في الساعة لكل IP، وكل الشركة طالعة من IP واحد.
 - التحديث بيشتغل في نسخة الـ exe بس (مش وانت شغال من الكود).
-- التبديل: ويندوز بيسمح بتغيير اسم exe شغال، فبنسمّي القديم .old ونحط الجديد
-  مكانه، ونشغّل الجديد بـ --after-update <pid> فيستنى القديم يقفل الأول.
+- من 2.4 البرنامج بيتثبّت ببرنامج تثبيت (فولدر ملفات بدل exe واحد، فبيفتح أسرع).
+  التحديث: بننزّل برنامج التثبيت ونشغّله بهدوء، وهو بيقفل القديم ويفتح الجديد.
+- النسخ القديمة (exe واحد) لسه بتنزّل ebo-clipboard.zip، فبننشره كمان علشانها.
+  ولما نسخة exe واحد تتحدث من 2.4 وطالع، بتتنقل للتثبيت وتمسح الـ exe القديم.
 """
 import os
 import subprocess
@@ -14,12 +16,12 @@ import threading
 import time
 import urllib.error
 import urllib.request
-import zipfile
 
 from version import __version__
 
 REPO = "ebo360x/ebo-clipboard-windows"
-ASSET_NAME = "ebo-clipboard.zip"
+ASSET_NAME = "ebo-clipboard.zip"  # للنسخ القديمة (exe واحد) بس
+SETUP_ASSET = "ebo-clipboard-setup.exe"
 EXE_NAME = "ebo clipboard.exe"
 # متغير البيئة ده للاختبار بس (سيرفر محلي بدل GitHub)
 BASE_URL = os.environ.get("EBO_UPDATE_BASE", f"https://github.com/{REPO}").rstrip("/")
@@ -63,11 +65,18 @@ def current_exe():
     return os.path.abspath(sys.executable)
 
 
+def is_installed():
+    """True لو البرنامج متثبّت ببرنامج التثبيت (فولدر فيه _internal)، مش exe واحد."""
+    return getattr(sys, "frozen", False) and os.path.isdir(
+        os.path.join(os.path.dirname(current_exe()), "_internal")
+    )
+
+
 def can_self_update():
-    """True لو شغالين من exe والفولدر بتاعه نقدر نكتب فيه."""
+    """True لو شغالين من exe (متثبّت، أو exe واحد في فولدر نقدر نكتب فيه)."""
     if not getattr(sys, "frozen", False):
         return False
-    return os.access(os.path.dirname(current_exe()), os.W_OK)
+    return is_installed() or os.access(os.path.dirname(current_exe()), os.W_OK)
 
 
 # ---------------------------------------------------------------- الشبكة
@@ -96,49 +105,27 @@ def latest_version(timeout=15):
 
 
 def download_update(tag, progress=None, timeout=30, attempts=3):
-    """ينزّل الـ zip ويطلّع منه الـ exe جنب الـ exe الحالي باسم .new، ويرجّع مساره."""
-    url = f"{BASE_URL}/releases/download/{urllib.request.quote(tag)}/{ASSET_NAME}"
-    fd, zip_path = tempfile.mkstemp(prefix="ebo-update-", suffix=".zip")
-    os.close(fd)
-    try:
-        last_error = None
-        for attempt in range(attempts):
-            if attempt:
-                time.sleep(2 * attempt)
-            try:
-                _download(url, zip_path, progress, timeout)
-                break
-            except (urllib.error.URLError, OSError) as error:
-                last_error = error
-        else:
-            raise UpdateError(f"فشل التنزيل: {getattr(last_error, 'reason', last_error)}")
-
-        target = current_exe() + ".new"
+    """ينزّل برنامج التثبيت بتاع النسخة الجديدة في فولدر مؤقت، ويرجّع مساره."""
+    url = f"{BASE_URL}/releases/download/{urllib.request.quote(tag)}/{SETUP_ASSET}"
+    target = os.path.join(tempfile.mkdtemp(prefix="ebo-update-"), SETUP_ASSET)
+    last_error = None
+    for attempt in range(attempts):
+        if attempt:
+            time.sleep(2 * attempt)
         try:
-            with zipfile.ZipFile(zip_path) as archive:
-                member = next((n for n in archive.namelist() if os.path.basename(n) == EXE_NAME), None)
-                if member is None:
-                    raise UpdateError("الملف اللي اتنزل مافيهوش البرنامج")
-                with archive.open(member) as source, open(target, "wb") as dest:
-                    while True:
-                        chunk = source.read(1 << 20)
-                        if not chunk:
-                            break
-                        dest.write(chunk)
-        except zipfile.BadZipFile as error:
-            raise UpdateError("الملف اللي اتنزل بايظ") from error
+            _download(url, target, progress, timeout)
+            break
+        except (urllib.error.URLError, OSError) as error:
+            last_error = error
+    else:
+        raise UpdateError(f"فشل التنزيل: {getattr(last_error, 'reason', last_error)}")
 
-        with open(target, "rb") as handle:
-            header = handle.read(2)
-        if header != b"MZ" or os.path.getsize(target) < 1_000_000:
-            os.remove(target)
-            raise UpdateError("الملف اللي اتنزل مش برنامج سليم")
-        return target
-    finally:
-        try:
-            os.remove(zip_path)
-        except OSError:
-            pass
+    with open(target, "rb") as handle:
+        header = handle.read(2)
+    if header != b"MZ" or os.path.getsize(target) < 1_000_000:
+        os.remove(target)
+        raise UpdateError("الملف اللي اتنزل مش برنامج سليم")
+    return target
 
 
 def _download(url, path, progress, timeout):
@@ -159,26 +146,31 @@ def _download(url, path, progress, timeout):
 
 
 # ---------------------------------------------------------------- التبديل
-def install_and_restart(new_exe):
-    """يبدّل الـ exe ويشغّل الجديد. بعدها لازم البرنامج الحالي يقفل."""
-    exe = current_exe()
-    old = exe + ".old"
-    if os.path.exists(old):
-        try:
-            os.remove(old)
-        except OSError:
-            old = f"{exe}.{int(time.time())}.old"
-    log(f"installing update: {new_exe}")
-    os.replace(exe, old)
-    try:
-        os.replace(new_exe, exe)
-        _spawn_detached([exe, AFTER_UPDATE_FLAG, str(os.getpid())], os.path.dirname(exe))
-    except Exception:
-        # رجّع كل حاجة زي ما كانت
-        if os.path.exists(exe):
-            os.replace(exe, new_exe)
-        os.replace(old, exe)
-        raise
+def install_and_restart(setup_path):
+    """يشغّل برنامج التثبيت بهدوء (بيقفل النسخة دي ويفتح الجديدة). بعدها لازم البرنامج يقفل."""
+    args = [setup_path, "/SILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/update=1"]
+    log(f"running installer: {setup_path}")
+    if is_installed():
+        _spawn_detached(args, os.path.dirname(setup_path))
+        return
+    # نسخة exe واحد: نثبّت، ولو التثبيت نجح نمسح الـ exe القديم (النسخة المتثبّتة
+    # بتعمل اختصار على سطح المكتب وفي قايمة ابدأ).
+    old_exe = current_exe()
+    script = os.path.join(os.path.dirname(setup_path), "migrate.cmd")
+    lines = [
+        "@echo off",
+        "chcp 65001 >nul",
+        f'call "{setup_path}" {" ".join(args[1:])}',
+        "if errorlevel 1 exit /b 1",
+        "for /l %%i in (1,1,20) do (",
+        f'  del /f /q "{old_exe}" >nul 2>&1',
+        f'  if not exist "{old_exe}" exit /b 0',
+        "  ping -n 2 127.0.0.1 >nul",
+        ")",
+    ]
+    with open(script, "w", encoding="utf-8", newline="\r\n") as handle:
+        handle.write("\n".join(lines) + "\n")
+    _spawn_detached(["cmd.exe", "/c", script], os.path.dirname(setup_path))
 
 
 def _spawn_detached(args, cwd):

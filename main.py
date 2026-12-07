@@ -17,6 +17,7 @@ from hotkeys import HotkeyListener
 from ui import MainWindow, load_app_icon
 from version import __version__
 import updater
+import autostart
 
 INSTANCE_KEY = "ebo-clipboard-single-instance"
 
@@ -118,7 +119,10 @@ def main():
 
     app.aboutToQuit.connect(listener.stop)
 
-    window.show()
+    autostart.refresh()
+    # لما يفتح مع ويندوز يفضل مستخبي جنب الساعة
+    if not autostart.launched_at_startup(sys.argv):
+        window.show()
     signal.signal(signal.SIGINT, signal.SIG_DFL)
     sys.exit(app.exec())
 

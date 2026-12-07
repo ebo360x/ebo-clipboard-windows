@@ -4,7 +4,9 @@
 
 .EXAMPLE
     .\build_release.ps1 1.4
-    Builds, zips, commits version.py, tags 1.4, pushes and publishes the release.
+    Builds the app folder and the setup wizard (ebo-clipboard-setup.exe), plus a
+    single-file exe zipped as ebo-clipboard.zip for copies older than 2.4 to update from.
+    Then commits version.py, tags 1.4, pushes and publishes the release.
     Release notes default to the commit subjects since the previous release.
 
 .EXAMPLE
@@ -29,8 +31,19 @@ $python = Join-Path $root ".venv\Scripts\python.exe"
 $appName = "ebo clipboard"
 $distDir = Join-Path $root "build\release\$Version"
 $workDir = Join-Path $root "build\release-work"
-$exePath = Join-Path $distDir "$appName.exe"
+$folderDist = Join-Path $distDir "folder"
+$appDir = Join-Path $folderDist $appName
+$exePath = Join-Path $appDir "$appName.exe"
+$legacyDist = Join-Path $distDir "legacy"
+$legacyExe = Join-Path $legacyDist "$appName.exe"
 $zipPath = Join-Path $distDir "ebo-clipboard.zip"
+$setupPath = Join-Path $distDir "ebo-clipboard-setup.exe"
+$icoPath = Join-Path $workDir "icon.ico"
+$iscc = @(
+    (Join-Path $env:LOCALAPPDATA "Programs\Inno Setup 6\ISCC.exe"),
+    (Join-Path ${env:ProgramFiles(x86)} "Inno Setup 6\ISCC.exe"),
+    (Join-Path $env:ProgramFiles "Inno Setup 6\ISCC.exe")
+) | Where-Object { $_ -and (Test-Path $_) } | Select-Object -First 1
 $versionFile = Join-Path $root "version.py"
 $utf8NoBom = New-Object System.Text.UTF8Encoding $false
 
@@ -42,8 +55,9 @@ Step "Checking"
 if ($Version -notmatch '^\d+\.\d+(\.\d+)?$') { throw "Version must look like 1.4 or 1.4.1 (got '$Version')" }
 if (-not (Test-Path $python)) { throw ".venv not found. Run: python -m venv .venv" }
 if (-not (Test-Path (Join-Path $root "google_client.json"))) { throw "google_client.json is missing (Google sign-in needs it; it is not in git)" }
-$running = Get-Process -Name $appName -ErrorAction SilentlyContinue | Where-Object { $_.Path -eq $exePath }
-if ($running) { throw "$exePath is running. Close the app from the tray first." }
+if (-not $iscc) { throw "Inno Setup 6 is not installed. Run: winget install JRSoftware.InnoSetup" }
+$running = Get-Process -Name $appName -ErrorAction SilentlyContinue | Where-Object { $_.Path -like "$distDir*" }
+if ($running) { throw "A build in $distDir is running. Close the app from the tray first." }
 
 $previousTag = $null
 if (-not $DryRun) {
@@ -67,25 +81,38 @@ $newVersionFile = $originalVersionFile -replace '__version__\s*=\s*"[^"]*"', "__
 [System.IO.File]::WriteAllText($versionFile, $newVersionFile, $utf8NoBom)
 
 try {
-    Step "Building $appName $Version"
-    & $python -m PyInstaller --noconfirm --clean --log-level WARN `
-        --onefile --noconsole --name $appName `
-        --icon (Join-Path $root "icon.png") `
-        --add-data "$(Join-Path $root 'fonts');fonts" `
-        --add-data "$(Join-Path $root 'icon.png');." `
-        --add-data "$(Join-Path $root 'google_client.json');." `
-        --distpath $distDir --workpath $workDir --specpath $workDir `
-        (Join-Path $root "main.py")
-    Assert-Ok "PyInstaller"
+    if (Test-Path $distDir) { Remove-Item $distDir -Recurse -Force }
+    $common = @(
+        "--noconfirm", "--clean", "--log-level", "WARN", "--noconsole", "--name", $appName,
+        "--icon", (Join-Path $root "icon.png"),
+        "--add-data", "$(Join-Path $root 'fonts');fonts",
+        "--add-data", "$(Join-Path $root 'icon.png');.",
+        "--add-data", "$(Join-Path $root 'google_client.json');.",
+        "--workpath", $workDir, "--specpath", $workDir
+    )
 
-    Step "Checking the bundle"
-    & $python (Join-Path $root "tools\check_bundle.py") $exePath $Version; Assert-Ok "Bundle check"
+    Step "Building $appName $Version (app folder)"
+    & $python -m PyInstaller @common --onedir --distpath $folderDist (Join-Path $root "main.py")
+    Assert-Ok "PyInstaller (folder)"
+    & $python (Join-Path $root "tools\check_bundle.py") $exePath $Version; Assert-Ok "Bundle check (folder)"
 
-    Step "Zipping"
-    if (Test-Path $zipPath) { Remove-Item $zipPath -Force }
-    Compress-Archive -Path $exePath, (Join-Path $root "SYNC_SETUP.md") -DestinationPath $zipPath -CompressionLevel Optimal
-    $sizeMb = [math]::Round((Get-Item $zipPath).Length / 1MB, 1)
-    Write-Host "Created $zipPath ($sizeMb MB)"
+    Step "Building $appName $Version (single exe for copies older than 2.4)"
+    & $python -m PyInstaller @common --onefile --distpath $legacyDist (Join-Path $root "main.py")
+    Assert-Ok "PyInstaller (single exe)"
+    & $python (Join-Path $root "tools\check_bundle.py") $legacyExe $Version; Assert-Ok "Bundle check (single exe)"
+
+    Step "Building the setup wizard"
+    & $python -c "import sys; from PIL import Image; Image.open(sys.argv[1]).save(sys.argv[2], sizes=[(16,16),(24,24),(32,32),(48,48),(64,64),(128,128),(256,256)])" (Join-Path $root "icon.png") $icoPath
+    Assert-Ok "Icon conversion"
+    & $iscc /Q "/DAppVersion=$Version" "/DSourceDir=$appDir" "/DOutDir=$distDir" "/DIconFile=$icoPath" (Join-Path $root "installer.iss")
+    Assert-Ok "Inno Setup"
+
+    Step "Zipping the single exe"
+    Compress-Archive -Path $legacyExe, (Join-Path $root "SYNC_SETUP.md") -DestinationPath $zipPath -CompressionLevel Optimal
+    foreach ($file in @($setupPath, $zipPath)) {
+        $sizeMb = [math]::Round((Get-Item $file).Length / 1MB, 1)
+        Write-Host "Created $file ($sizeMb MB)"
+    }
 }
 catch {
     [System.IO.File]::WriteAllText($versionFile, $originalVersionFile, $utf8NoBom)
@@ -95,7 +122,8 @@ catch {
 if ($DryRun) {
     [System.IO.File]::WriteAllText($versionFile, $originalVersionFile, $utf8NoBom)
     Step "Dry run done. Nothing was committed or published."
-    Write-Host "Exe: $exePath"
+    Write-Host "Setup: $setupPath"
+    Write-Host "App folder: $appDir"
     exit 0
 }
 
@@ -119,7 +147,7 @@ Step "Pushing"
 git push --quiet origin master $Version; Assert-Ok "git push"
 
 Step "Publishing GitHub release $Version"
-gh release create $Version $zipPath --title $Version --notes-file $notesFile --verify-tag; Assert-Ok "gh release create"
+gh release create $Version $setupPath $zipPath --title $Version --notes-file $notesFile --verify-tag; Assert-Ok "gh release create"
 
 Step "Done"
 gh release view $Version --json url --jq .url
