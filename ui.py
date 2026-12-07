@@ -484,6 +484,28 @@ class SearchBox(QFrame):
         painter.end()
 
 
+class _StrikeOverlay(QWidget):
+    """طبقة فوق محتوى الكارت علشان أنيميشن الإرسال يغطي الكلام."""
+
+    def __init__(self, card):
+        super().__init__(card)
+        self.card = card
+        self.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
+        self.hide()
+
+    def paintEvent(self, event):
+        card = self.card
+        if not 0 < card._flash < 1:
+            return
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        rect = QRectF(self.rect()).adjusted(1, 1, -1, -1)
+        path = QPainterPath()
+        path.addRoundedRect(rect, card.RADIUS, card.RADIUS)
+        card._paint_strike(painter, rect, path, card._flash)
+        painter.end()
+
+
 class MessageCard(QFrame):
     """كارت الرسالة: الضغط عليه بيلصقها، وفيه تعديل وحذف وتمييز.
 
@@ -514,7 +536,7 @@ class MessageCard(QFrame):
         self._flash = 0.0
         self._ripple_center = QPointF()
         self.starred = bool(message.get("starred"))
-        # الرسالة المميزة: إطار كهربا أزرق بيرتعش ولمعة بتعدي طول الوقت
+        # الماوس على الكارت = إطار كهربا بيرتعش. الرسالة المميزة = شريط أزرق ولمعة بتعدي.
         self._bolt_jitter = None
         self._bolt_tick = 0
         self._star_timer = QTimer(self)
@@ -603,10 +625,12 @@ class MessageCard(QFrame):
             layout.addLayout(footer)
         for label in self.findChildren(QLabel):
             label.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
+        self._strike_overlay = _StrikeOverlay(self)
 
     # -- الحركة
     def _sync_star_timer(self):
-        if self.starred and self.isVisible():
+        active = self.starred or self._hover > 0 or self.dragging
+        if active and self.isVisible():
             if not self._star_timer.isActive():
                 self._star_timer.start()
         else:
@@ -617,11 +641,12 @@ class MessageCard(QFrame):
     def _star_tick(self):
         if not self.animations_enabled:
             return
-        self._bolt_tick += 1
-        if self._bolt_tick % 2 == 0 or self._bolt_jitter is None:
-            self._bolt_jitter = [
-                [random.uniform(-1.0, 1.0) for _ in range(self.BOLT_POINTS)] for _ in range(2)
-            ]
+        if self._hover > 0 or self.dragging:
+            self._bolt_tick += 1
+            if self._bolt_tick % 2 == 0 or self._bolt_jitter is None:
+                self._bolt_jitter = [
+                    [random.uniform(-1.0, 1.0) for _ in range(self.BOLT_POINTS)] for _ in range(2)
+                ]
         self.update()
 
     def showEvent(self, event):
@@ -660,38 +685,115 @@ class MessageCard(QFrame):
         path.closeSubpath()
         return path
 
-    def _paint_star(self, painter, rect, path):
+    def _paint_electric(self, painter, rect, path, strength):
+        """إطار كهربا أزرق بيرتعش (لما الماوس يكون على الكارت)."""
         blue, light, core = effects.ACCENT, "#78A0FF", "#D6E2FF"
-        if not self.animations_enabled or self._bolt_jitter is None:
-            painter.setPen(QPen(effects.qcolor(light, 210), 1.8))
-            painter.drawPath(path)
-            return
-        # لمعة زرقا بتعدي
-        t = effects.phase(3.2)
-        if t < 0.55:
-            band = rect.width() * 0.45
-            x = rect.left() - band + (rect.width() + band * 2) * (t / 0.55)
-            shine = QLinearGradient(QPointF(x, rect.top()), QPointF(x + band, rect.bottom()))
-            shine.setColorAt(0.0, effects.qcolor(light, 0))
-            shine.setColorAt(0.5, effects.qcolor(light, 40))
-            shine.setColorAt(1.0, effects.qcolor(light, 0))
-            painter.fillPath(path, QBrush(shine))
-        base = self._bolt_base(rect.adjusted(3, 3, -3, -3))
-        outer = self._bolt_path(base, self._bolt_jitter[0], 2.6)
-        inner = self._bolt_path(base, self._bolt_jitter[1], 1.3)
         painter.save()
         painter.setBrush(Qt.BrushStyle.NoBrush)
-        # توهج حوالين الكهربا، ثم الخط نفسه، ثم قلب أبيض مزرق
-        painter.setPen(QPen(effects.qcolor(blue, 70), 5.5, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap, Qt.PenJoinStyle.RoundJoin))
+        if not self.animations_enabled or self._bolt_jitter is None:
+            painter.setPen(QPen(effects.qcolor(light, 220 * strength), 1.6))
+            painter.drawPath(path)
+            painter.restore()
+            return
+        base = self._bolt_base(rect.adjusted(3, 3, -3, -3))
+        outer = self._bolt_path(base, self._bolt_jitter[0], 2.4)
+        inner = self._bolt_path(base, self._bolt_jitter[1], 1.2)
+        cap, join = Qt.PenCapStyle.RoundCap, Qt.PenJoinStyle.RoundJoin
+        painter.setPen(QPen(effects.qcolor(blue, 70 * strength), 5.0, Qt.PenStyle.SolidLine, cap, join))
         painter.drawPath(outer)
-        painter.setPen(QPen(effects.qcolor(light, 190), 1.9, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap, Qt.PenJoinStyle.RoundJoin))
+        painter.setPen(QPen(effects.qcolor(light, 190 * strength), 1.8, Qt.PenStyle.SolidLine, cap, join))
         painter.drawPath(outer)
-        painter.setPen(QPen(effects.qcolor(core, 235), 1.2, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap, Qt.PenJoinStyle.RoundJoin))
+        painter.setPen(QPen(effects.qcolor(core, 230 * strength), 1.1, Qt.PenStyle.SolidLine, cap, join))
         painter.drawPath(inner)
         painter.restore()
 
+    def _paint_star(self, painter, rect, path):
+        """الرسالة المميزة: شريط أزرق على اليمين ولمعة زرقا بتعدي."""
+        light = "#78A0FF"
+        if self.animations_enabled:
+            t = effects.phase(3.2)
+            if t < 0.55:
+                band = rect.width() * 0.45
+                x = rect.left() - band + (rect.width() + band * 2) * (t / 0.55)
+                shine = QLinearGradient(QPointF(x, rect.top()), QPointF(x + band, rect.bottom()))
+                shine.setColorAt(0.0, effects.qcolor(light, 0))
+                shine.setColorAt(0.5, effects.qcolor(light, 42))
+                shine.setColorAt(1.0, effects.qcolor(light, 0))
+                painter.fillPath(path, QBrush(shine))
+        bar = QRectF(rect.right() - 4, rect.top() + 16, 3.2, rect.height() - 32)
+        gradient = QLinearGradient(bar.topLeft(), bar.bottomLeft())
+        gradient.setColorAt(0, QColor(light))
+        gradient.setColorAt(1, QColor(effects.ACCENT))
+        bar_path = QPainterPath()
+        bar_path.addRoundedRect(bar, 1.6, 1.6)
+        painter.fillPath(bar_path, QBrush(gradient))
+
+    def _strike_path(self, start, end, segments, amplitude):
+        bolt = QPainterPath(start)
+        for i in range(1, segments):
+            t = i / segments
+            bolt.lineTo(
+                start.x() + (end.x() - start.x()) * t + random.uniform(-amplitude, amplitude),
+                start.y() + (end.y() - start.y()) * t + random.uniform(-amplitude, amplitude) * 0.4,
+            )
+        bolt.lineTo(end)
+        return bolt
+
+    def _paint_strike(self, painter, rect, path, t):
+        """t من 0 لـ 1: البرق أول ربع، وبعدين الكارت بينوّر ويطفي."""
+        target = QPointF(self._ripple_center)
+        if not rect.contains(target):
+            target = rect.center()
+        painter.save()
+        painter.setClipPath(path)
+        if t < 0.25 and int(t * 40) % 3 != 2:  # بيرمش وهو نازل
+            start = QPointF(rect.left() + rect.width() * 0.55, rect.top() - 2)
+            cap, join = Qt.PenCapStyle.RoundCap, Qt.PenJoinStyle.RoundJoin
+            outer = self._strike_path(start, target, 12, 16)
+            inner = self._strike_path(start, target, 12, 6)
+            painter.setBrush(Qt.BrushStyle.NoBrush)
+            painter.setPen(QPen(effects.qcolor(effects.ACCENT, 110), 7, Qt.PenStyle.SolidLine, cap, join))
+            painter.drawPath(outer)
+            painter.setPen(QPen(effects.qcolor("#9DB8FF", 230), 2.4, Qt.PenStyle.SolidLine, cap, join))
+            painter.drawPath(outer)
+            painter.setPen(QPen(effects.qcolor("#FFFFFF", 240), 1.2, Qt.PenStyle.SolidLine, cap, join))
+            painter.drawPath(inner)
+            # لمعة مكان الضربة
+            hit = QRadialGradient(target, 46)
+            hit.setColorAt(0, effects.qcolor("#D6E2FF", 170))
+            hit.setColorAt(1, effects.qcolor("#D6E2FF", 0))
+            painter.fillPath(path, QBrush(hit))
+        painter.restore()
+        fill = 0.0 if t < 0.12 else max(0.0, 1 - abs(t - 0.45) / 0.45)
+        if fill <= 0:
+            return
+        glow = QLinearGradient(rect.topLeft(), rect.bottomRight())
+        glow.setColorAt(0, effects.qcolor(effects.ACCENT, 250 * fill))
+        glow.setColorAt(1, effects.qcolor(effects.ACCENT_2, 250 * fill))
+        painter.fillPath(path, QBrush(glow))
+        painter.setPen(QPen(effects.qcolor("#9DB8FF", 255 * fill), 1.6))
+        painter.drawPath(path)
+        font = painter.font()
+        font.setPointSize(13)
+        font.setBold(True)
+        painter.setFont(font)
+        metrics = painter.fontMetrics()
+        label = "اتبعت"
+        icon_size = 18
+        gap = 6
+        total = metrics.horizontalAdvance(label) + gap + icon_size
+        left = rect.center().x() - total / 2
+        painter.setOpacity(fill)
+        painter.drawPixmap(QPointF(left + total - icon_size, rect.center().y() - icon_size / 2),
+                           svg_pixmap("bolt", "#FFFFFF", icon_size))
+        painter.setOpacity(1.0)
+        painter.setPen(effects.qcolor("#FFFFFF", 255 * fill))
+        text_rect = QRectF(left, rect.top(), total - icon_size - gap, rect.height())
+        painter.drawText(text_rect, Qt.AlignmentFlag.AlignCenter, label)
+
     def _set_hover(self, value):
         self._hover = value
+        self._sync_star_timer()
         self.apply_glow(max(value, 1.0 if self.dragging else 0.0))
         self.update()
 
@@ -714,11 +816,20 @@ class MessageCard(QFrame):
     def set_dragging(self, dragging):
         self.dragging = dragging
         self.apply_glow(1.0 if dragging else self._hover)
+        self._sync_star_timer()
         self.update()
 
     def _set_flash(self, value):
         self._flash = value
-        self.update()
+        overlay = self._strike_overlay
+        if 0 < value < 1:
+            if not overlay.isVisible():
+                overlay.setGeometry(self.rect())
+                overlay.show()
+                overlay.raise_()
+            overlay.update()
+        else:
+            overlay.hide()
 
     def _animate_hover(self, target):
         self._hover_anim.stop()
@@ -730,7 +841,7 @@ class MessageCard(QFrame):
         self._hover_anim.start()
 
     def flash_success(self, local_point=None):
-        """موجة من مكان الضغطة والكارت يتملّي أخضر ومكتوب عليه اتلصقت."""
+        """صاعقة بتنزل من فوق على مكان الضغطة، والكارت ينوّر أزرق ومكتوب عليه اتبعت."""
         self._ripple_center = QPointF(local_point) if local_point is not None else QPointF(self.rect().center())
         self._flash_anim.stop()
         self._flash_anim.start()
@@ -763,34 +874,9 @@ class MessageCard(QFrame):
         painter.drawPath(path)
         if self.starred:
             self._paint_star(painter, rect, path)
-        elif hover > 0:
-            angle = effects.phase(2.5) * 360 if self.animations_enabled else 45
-            conical = QConicalGradient(rect.center(), -angle)
-            conical.setColorAt(0.0, effects.qcolor(effects.ACCENT, 255 * hover))
-            conical.setColorAt(0.18, effects.qcolor(effects.ACCENT_2, 255 * hover))
-            conical.setColorAt(0.42, effects.qcolor(effects.ACCENT_2, 0))
-            conical.setColorAt(0.85, effects.qcolor(effects.ACCENT, 0))
-            conical.setColorAt(1.0, effects.qcolor(effects.ACCENT, 255 * hover))
-            painter.setPen(QPen(QBrush(conical), 1.6))
-            painter.drawPath(path)
+        if hover > 0:
+            self._paint_electric(painter, rect, path, hover)
 
-        if 0 < self._flash < 1:
-            t = self._flash
-            painter.save()
-            painter.setClipPath(path)
-            radius = (rect.width() + rect.height()) * t
-            painter.setPen(Qt.PenStyle.NoPen)
-            painter.setBrush(effects.qcolor("#FFFFFF", 90 * (1 - t)))
-            painter.drawEllipse(self._ripple_center, radius, radius)
-            painter.restore()
-            fade = min(1.0, t * 4) * (1 - max(0.0, (t - 0.7) / 0.3))
-            painter.fillPath(path, effects.qcolor("#10B981", 225 * fade))
-            painter.setPen(effects.qcolor("#FFFFFF", 255 * fade))
-            font = painter.font()
-            font.setPointSize(13)
-            font.setBold(True)
-            painter.setFont(font)
-            painter.drawText(rect, Qt.AlignmentFlag.AlignCenter, "✓ اتلصقت")
         painter.end()
 
     # -- الماوس (الضغط = لصق، السحب = ترتيب)
